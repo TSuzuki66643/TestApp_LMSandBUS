@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using static System.Windows.Forms.DataFormats;
 using IniParser;
+using System.Diagnostics;
 
 
 namespace TestApp
@@ -53,23 +54,30 @@ namespace TestApp
         {
             if (!stop)
             {
-                push[0] = new AudioFileReader("push0.mp3");
-                push[1] = new AudioFileReader("push1.mp3");
-                push[2] = new AudioFileReader("push2.mp3");
-                var outputDevice = new WaveOutEvent();
-                outputDevice.Init(push[number]);
-                switch (number)
+                try
                 {
-                    case 1:
+                    push[0] = new AudioFileReader("push0.mp3");
+                    push[1] = new AudioFileReader("push1.mp3");
+                    push[2] = new AudioFileReader("push2.mp3");
+                    var outputDevice = new WaveOutEvent();
+                    outputDevice.Init(push[number]);
+                    switch (number)
+                    {
+                        case 1:
 
-                        outputDevice.Volume = (float)0.25;
-                        outputDevice.Play();
-                        break;
-                    default:
-                        outputDevice.Volume = (float)0.25;
-                        outputDevice.Play();
-                        break;
+                            outputDevice.Volume = (float)0.25;
+                            outputDevice.Play();
+                            break;
+                        default:
+                            outputDevice.Volume = (float)0.25;
+                            outputDevice.Play();
+                            break;
 
+                    }
+                }
+                catch (Exception e) 
+                {
+                    Trace.TraceError("エラーが発生しましたが続行します。");
                 }
 
             }

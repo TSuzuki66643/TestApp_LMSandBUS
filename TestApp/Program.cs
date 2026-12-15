@@ -1,17 +1,48 @@
+using log4net.Config;
+using System;
 using System.Diagnostics;
 using System.Drawing.Text;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Runtime.Remoting;
+using System.Security.Policy;
+using System.Threading;
+using System.Windows.Forms;
 
 namespace TestApp
 {
     internal static class Program
     {
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        private static extern int SetCurrentProcessExplicitAppUserModelID(
+                    string AppID);
+
+        private static Mutex? mutex;
+
+        [DllImport("user32.dll")]
+        private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsIconic(IntPtr hWnd);
+
+        private const int SW_RESTORE = 9;
+
         /// <summary>
         ///  The main entry point for the application.
         /// </summary>
         [STAThread]
         static void Main()
         {
+            SetCurrentProcessExplicitAppUserModelID("TestApp_UtilityKits");
+
+            bool createdNew;
+            mutex = new Mutex(true, "WinFormsApp1_Mutex", out createdNew);
+
+
+
             // To customize application configuration such as set high DPI settings or default font,
             // see https://aka.ms/applicationconfiguration.
             ApplicationConfiguration.Initialize();
@@ -46,18 +77,52 @@ namespace TestApp
                     Application.SetDefaultFont(new Font("MS UI Gothic", 9F));
                 }
 
+                if (!createdNew) 
+                { 
+                    //MessageBox.Show("アプリケーションは既に実行中です。", "エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    Trace.TraceWarning("アプリケーションはすでに実行中です。既存のウィンドウを開きます。");
+                    return;
+                }
+                // ログ保存先のディレクトリを作成
+                Directory.CreateDirectory(
+                    Path.Combine(Environment.CurrentDirectory, "log")
+                );
+
+                // log4netの初期化
+                XmlConfigurator.Configure();
+
+                ApplicationConfiguration.Initialize();
+
+                Trace.TraceInformation(
+    $"CurrentDirectory: {Environment.CurrentDirectory}"
+);
+
+                Trace.TraceInformation(
+                    $"BaseDirectory: {AppDomain.CurrentDomain.BaseDirectory}"
+                );
+
                 Application.Run(new Form1());
             }
             catch (Exception e)
             {
                 Console.WriteLine(e.ToString());
             }
-           
-            
+            finally
+            {
+                if (createdNew)
+                {
+                    mutex!.ReleaseMutex();
+                }
+
+                mutex?.Dispose();
+            }
+
+
         }
 
-        
 
-        
+
+
+
     }
 }

@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows10.0.26100.0</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
     <Nullable>enable</Nullable>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -11,7 +11,7 @@
     <ApplicationIcon>screenshot.123.ico</ApplicationIcon>
     <Title>TestApp</Title>
     <Description>このソフトはただ趣味で作ったものである。
-This software is built because coding is one of my hobbies.</Description>
+This software is built for my own hobbies.</Description>
     <AssemblyVersion>3.0.99.4</AssemblyVersion>
     <FileVersion>3.0.99.4</FileVersion>
     <PackageIcon>135139788_p3.jpg</PackageIcon>
@@ -37,19 +37,23 @@ This software is built because coding is one of my hobbies.</Description>
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="CommunityToolkit.WinUI.Notifications" Version="7.1.2" />
     <PackageReference Include="HolidayJp" Version="1.0.0" />
     <PackageReference Include="ini-parser" Version="2.5.2" />
     <PackageReference Include="JpPublicHolidays" Version="2.7.0" />
     <PackageReference Include="Json.Net" Version="1.0.33" />
-    <PackageReference Include="log4net" Version="3.3.1" />
+    <PackageReference Include="log4net" Version="3.5.0" />
     <PackageReference Include="Mamemaki.HolidayJp" Version="1.0.4" />
     <PackageReference Include="Markdig" Version="1.1.2" />
     <PackageReference Include="Markdig.Wpf" Version="0.5.0.1" />
+    <PackageReference Include="MessagePack" Version="3.1.12" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3856.49" />
+    <PackageReference Include="Microsoft.Windows.Compatibility" Version="10.0.10" />
     <PackageReference Include="NAudio" Version="2.3.0" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
     <PackageReference Include="pythonnet" Version="3.0.5" />
     <PackageReference Include="pythonnet_netstandard_py39_win" Version="2.5.2" />
+    <PackageReference Include="System.Configuration.ConfigurationManager" Version="11.0.0" />
   </ItemGroup>
 
   <ItemGroup>

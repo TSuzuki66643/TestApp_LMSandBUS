@@ -1,4 +1,5 @@
-﻿using CsvHelper;
+﻿using CommunityToolkit.WinUI.Notifications;
+using CsvHelper;
 using HolidayJp; 
 using IniParser;
 using IniParser.Model;
@@ -15,11 +16,15 @@ using Newtonsoft.Json.Linq;
 using Python.Runtime;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Drawing.Text;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media.Animation;
 using Windows.ApplicationModel.UserDataTasks;
@@ -29,7 +34,7 @@ using Windows.Devices.PointOfService;
 using Windows.Devices.Power;
 using Windows.Media.AppBroadcasting;
 using Windows.UI.Notifications;
-using Windows.UI.Notifications;
+using static System.Net.Mime.MediaTypeNames;
 using static System.Net.WebRequestMethods;
 using static System.Runtime.InteropServices.JavaScript.JSType;
 using static System.Windows.Forms.AxHost;
@@ -45,10 +50,16 @@ namespace TestApp
         Form2 form2 = null;
         Form4 form4 = null;
 
+
         public Form1()
         {
+            this.MaximizeBox = false;
             Trace.TraceInformation("Component初期化開始");
             logger.Info("コンポーネントの初期化を開始します。");
+            //new ToastContentBuilder()
+            //.AddText("テスト")
+            //.AddText("これはテスト通知です。")
+            //.Show();
             InitializeComponent();
             Trace.TraceInformation("Component初期化完了");
             logger.Info("コンポーネントの初期化が完了しました。");
@@ -59,6 +70,7 @@ namespace TestApp
             logger.Info("残りの起動処理を開始します。");
             Trace.TraceInformation("その他の起動時処理開始");
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            richTextBox1.LanguageOption = RichTextBoxLanguageOptions.UIFonts;
             //設定ファイル読み込み
             var parser = new FileIniDataParser();
             IniParser.Model.IniData data = new IniParser.Model.IniData();
@@ -75,9 +87,28 @@ namespace TestApp
             }
             logger.Info("処理完了: 設定ファイル読み込み");
 
+#if DEBUG
+            foreach (var section in data.Sections)
+            {
+                Trace.TraceInformation("[" + section.SectionName + "]");
+                foreach (var key in section.Keys)
+                {
+                    Trace.TraceInformation(key.KeyName + " = " + key.Value);
+                }
+            }
+#endif
+            if (data["Status"]["ClosingMode"] != null)
+            {
+                ClosingMode = int.Parse(data["Status"]["ClosingMode"]);
+                deb = data["Status"]["ClosingMode"];
+            }
 
+            //LMSデータの設定
+            SetLMSDataFromFile_2(data);
+            //初期ページの設定
             StartPage = int.Parse(data["General"]["StartTab"]);
             Settings = data;
+            //出席データ読み込み
             for (int i = 0; i < 7; i++)
             {
                 for (int j = 0; j < 6; j++)
@@ -92,6 +123,8 @@ namespace TestApp
                 }
             }
             logger.Info("処理完了: 出席データ処理");
+            //ユーザーリンクをセット
+            int index = 0;
             for (int i = 0; i < 100000; i++)
             {
                 if (data["UserLink"]["Link" + (i + 1).ToString()] != null && data["UserLink"]["Label" + (i + 1).ToString()] != null)
@@ -102,23 +135,27 @@ namespace TestApp
                 }
                 else
                 {
+                    index = i;
                     break; //項目が見つからなったら、項目終了とみなしてループ解除
                 }
             }
+            //課題情報をセット
             for (int i = 0; i < 100000; i++)
             {
                 if (data["Homework"]["Title" + (i + 1).ToString()] != null
                     && data["Homework"]["URL" + (i + 1).ToString()] != null
                     && data["Homework"]["Description" + (i + 1).ToString()] != null
                     && data["Homework"]["Deadline" + (i + 1).ToString()] != null
-                    && data["Homework"]["subject" + (i + 1).ToString()] != null)
+                    && data["Homework"]["subject" + (i + 1).ToString()] != null
+                    && data["Homework"]["Picture" + (i + 1).ToString()] != null)
                 {
                     HomeworkList.Add(new HomeworkData(
                         data["Homework"]["Title" + (i + 1).ToString()],
                         data["Homework"]["URL" + (i + 1).ToString()],
                         data["Homework"]["Description" + (i + 1).ToString()],
                         DateTime.Parse(data["Homework"]["Deadline" + (i + 1).ToString()]),
-                        data["Homework"]["subject" + (i + 1).ToString()]
+                        data["Homework"]["subject" + (i + 1).ToString()],
+                        data["Homework"]["Picture" + (i + 1).ToString()]
                     ));
                     listBox3.Items.Add(data["Homework"]["Title" + (i + 1).ToString()] + " | " + DateTime.Parse(data["Homework"]["Deadline" + (i + 1).ToString()]).ToString("yyyy-MM-dd HH:mm"));
                 }
@@ -157,7 +194,7 @@ namespace TestApp
             counterList.Add((".", "Process", "IO Data Bytes/Sec", "_Total"));
             
 
-            // エラーチェック後、PerformanceCounterオブジェクトの作成を作成
+            // エラーチェック後、PerformanceCounterオブジェクトを作成
             counterList.ForEach((x) =>
             {
                 if (!PerformanceCounterCategory.Exists(x.category, x.machine))
@@ -181,10 +218,7 @@ namespace TestApp
             tabControl1.SelectedIndex = StartPage;
             comboBox3.SelectedIndex = 0;
 
-            //Background操作起動処理
-
-            
-
+            //その他
             BrowserPath = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
             if (data["Browser"]["BrowserPath"] != null)
             {
@@ -203,6 +237,24 @@ namespace TestApp
             Ccounter = 0;
 
             InternetInstanceName = data["Browser"]["InternetInstanceName"] != null ? data["Browser"]["InternetInstanceName"] : "Intel[R] Wi-Fi 6 AX201 160MHz";
+            ChargeErrorReportLimit = int.Parse(data["General"]["ChargeErrorReportLimit"] != null ? data["General"]["ChargeErrorReportLimit"] : numericUpDown3.Value.ToString());
+            numericUpDown3.Value = ChargeErrorReportLimit;
+
+            IntervalValue[0, 0] = data["Bus"]["IntervalValue00"] != null ? int.Parse(data["Bus"]["IntervalValue00"]) : 8;
+            IntervalValue[0, 1] = data["Bus"]["IntervalValue01"] != null ? int.Parse(data["Bus"]["IntervalValue01"]) : 11;
+            IntervalValue[1, 0] = data["Bus"]["IntervalValue10"] != null ? int.Parse(data["Bus"]["IntervalValue10"]) : 9;
+            IntervalValue[1, 1] = data["Bus"]["IntervalValue11"] != null ? int.Parse(data["Bus"]["IntervalValue11"]) : 30;
+
+            //ClosingMode = 1;
+            //if (data["Status"]["ClosingMode"] != null) 
+            //{
+            //    ClosingMode = int.Parse(data["Status"]["ClosingMode"]);
+            //    deb = data["Status"]["ClosingMode"];
+            //}
+            //else 
+            //{
+            //    ClosingMode = 2;
+            //}
 
             await webView21.EnsureCoreWebView2Async();
             logger.Info("処理完了: その他の設定");
@@ -210,7 +262,7 @@ namespace TestApp
 
             PowerStatus status = SystemInformation.PowerStatus;
             isCharging = (status.BatteryChargeStatus & BatteryChargeStatus.Charging) != 0;
-            isAcOnline = status.PowerLineStatus == PowerLineStatus.Online;
+            isAcOnline = status.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online;
 
 
             previousChargeRate = 1;
@@ -222,7 +274,20 @@ namespace TestApp
 
 
 
+            InstalledFontCollection fonts = new InstalledFontCollection();
+
+            foreach (FontFamily font in fonts.Families)
+            {
+                comboBox4.Items.Add(font.Name);
+            }
+
+            // 現在のフォントを初期選択
+            comboBox4.SelectedItem = richTextBox1.Font.FontFamily.Name;
+
+
+            //BackgroundTaskを回す
             Action act = BackgroundTask;
+
             Task task = new Task(act);
             try
             {
@@ -243,10 +308,11 @@ namespace TestApp
             {
                 throw new ArgumentOutOfRangeException(nameof(exp), exp, null);
             }
+            //System.Windows.Forms.MessageBox.Show(linkLabel7.Text.EndsWith("\n").ToString());
             CreateReadme();
 
 
-
+            //ループ準備/実行
             Trace.TraceInformation("ループ処理起動");
             logger.Info("ループ処理を開始しました");
             // 非同期でループを開始
@@ -260,10 +326,10 @@ namespace TestApp
                     // UIスレッドでコントロールを安全に更新
                     this.Invoke((MethodInvoker)delegate
                     {
-                        GetBatteryData();
+                        GetBatteryData(DateTime.Now.Second);
+
                         if (DateTime.Now.Second == 0)
                             this.BackgroundTask();
-                        WriteLog();
                     });
 
                     // 更新間隔（1秒）
@@ -272,10 +338,7 @@ namespace TestApp
             });
 
         }
-        public async void WriteLog()
-        {
 
-        }
 
         public struct Progress
         {
@@ -285,6 +348,7 @@ namespace TestApp
             public int Total;
         }
 
+        public static decimal NowBatteryStatus;
         private static log4net.ILog logger = log4net.LogManager.GetLogger(System.Reflection.MethodBase.GetCurrentMethod().DeclaringType);
         private static log4net.ILog logger2 = LogManager.GetLogger("PowerStatusLogger");
         public static int data1_enable;
@@ -298,12 +362,10 @@ namespace TestApp
         public AudioFileReader[] push = new AudioFileReader[3];
         public bool stop = true;
 
-        public static string PinnedFile = "file:///C:/Users/琢真/Downloads/2026_教職化学2.pdf";
-
         public static bool isAllowed;
 
-
-
+        public static int ClosingMode;
+        public static string deb;
         public string BrowserPath;
 
         public void UpdateProgressbar()
@@ -322,7 +384,7 @@ namespace TestApp
         //public void Set(Setting data)
 
         public string? path;
-
+        public static int alartflag = 0;
 
         public enum TabPageIndex
         {
@@ -473,13 +535,31 @@ namespace TestApp
         public int DebugMode = 0; //シミュモード
         public int[] DefaultTime = new int[2];
         public int isCanceled = 0; //運転中止
+        public int[,] IntervalValue = new int[2, 2]; //学期休みダイヤの期間
+        public int[,] kyubon = new int[2, 2] { { 8, 13 }, { 8, 15 } }; //旧盆に合わせたダイヤ変更期間 - 定数
+        /// <summary>
+        /// メインでループさせる処理。
+        /// </summary>
         public void BackgroundTask()
         {
             AntiThreat(BrowserPath);
             SetLMSData();
-            SetBuslist();
+            
+            if (DateTime.Now.Month == 10 && DateTime.Now.Day == 25) 
+            {
+                SetBuslistAltn();
+            }
+            else 
+            {
+                SetBuslist();
+            }
             int place = 0;
-            bool isHoliday = (GetNowDayofWeek() == "Saturday" || GetNowDayofWeek() == "Sunday" || GetHoliday_jp() == true) ? true : false;
+
+            webView22.BackColor = Color.White;
+            //webView22.CoreWebView2.Profile.PreferredColorScheme = CoreWebView2PreferredColorScheme.Light;
+
+            notifyIcon1.Text = "TestApp - LMS and Bus \n現在のバッテリー残量は " + NowBatteryStatus.ToString("##0.00") + "%です。";
+
             int[] Hours = new int[3];
             int[] Minutes = new int[3];
             int NowHour = DateTime.Now.Hour;
@@ -492,11 +572,8 @@ namespace TestApp
             int[,] Minute = new int[3, 4];
             int[,] Label2 = new int[3, 4];
 
-
             int nowMonth = DateTime.Now.Month;
             int nowDay = DateTime.Now.Day;
-
-            int[,] SpringInterval = new int[2, 2] { { 2, 13 }, { 3, 31 } }; //なんでか使わなかった
 
             var IsDebugMode = DebugMode;
             var Canceled = isCanceled;
@@ -521,7 +598,7 @@ namespace TestApp
                     DefaultTime[1] = 37;
 
                     Canceled = 0;
-                    isHoliday = false;
+
 
                     nHour[0] = 20;
                     nMinute[0] = 32;
@@ -543,9 +620,17 @@ namespace TestApp
                     Label2[i, j] = -1;
                 }
             }
+            bool isHoliday = (GetNowDayofWeek() == "Saturday"
+                || GetNowDayofWeek() == "Sunday"
+                || GetHoliday_jp() == true
+                || (nowMonth == kyubon[0, 0] && nowDay >= kyubon[0, 1] && nowDay <= kyubon[1, 1])
+                ) ? true : false;
+            if (IsDebugMode == 1)
+            {
+                isHoliday = false;
+            }
             if (NowHour >= 2)
             {
-
                 int counter = 0;
                 DebugCode = 1;
                 //ここから
@@ -555,13 +640,16 @@ namespace TestApp
 
                     case 0: //上
                         padding = 0;
+                        //webView22.CoreWebView2.Navigate("");
                         break;
                     case 1: //中央
                         padding = 1;
+                        //webView22.CoreWebView2.Navigate("");
                         break;
                     case 2: //自然研前
                         padding = 4;
                         isIgnored = true; //10時以前は通過
+                        //webView22.CoreWebView2.Navigate("");
                         break;
                 }
                 for (int j = 0; j < 4; j++)
@@ -571,6 +659,11 @@ namespace TestApp
 
                     int counter2 = 0;
                     int data = 0;
+
+                    #region 接近情報のデータを読みとる
+
+                    #endregion
+
                     //系統番号(暫定)
                     switch (j)
                     {
@@ -605,11 +698,31 @@ namespace TestApp
                             }
                             int ignoredminutes = isHoliday ? 5 : 0;
                             if ((isIgnored && (Buslist[data].Details[i].Hour < 10 || (Buslist[data].Details[i].Hour == 10 && Buslist[data].Details[i].Minutes <= ignoredminutes)))
-                                || (Buslist[data].Details[i].isSkip == true && (nowMonth == 2 && nowDay >= 13 || nowMonth == 3)))
+                                || (Buslist[data].Details[i].isSkip == true && (nowMonth == IntervalValue[0, 0] && nowDay >= IntervalValue[0, 1] || nowMonth == IntervalValue[1, 0] && nowDay <= IntervalValue[1, 1])))
                             {
                                 //判定対象外。何もしない
                                 DebugCode = 4;
+                                //continue;
                             }
+                            //else if (RealdataF[0] == 判定中の時　&&RealdataF[1] == 判定中の分) 
+                            //{
+                            //    //接近表示機の先頭の便を強制的に表示する。
+                            //    //これにより、遅延している便が消えることなく正常に表示される。
+                            //    //なお、遅延時の専用表示は後のコードで実装される。
+                            //    if (counter2 < 3)
+                            //    {
+                            //        Hour[counter2, j] = 判定中の時;
+                            //        Minute[counter2, j] = 判定中の分;
+                            //        Label2[counter2, j] = Buslist[data].Details[i].TO;
+                            //        sHour[counter2, j] = Hour[counter2, j];
+                            //        sMinute[counter2, j] = Minute[counter2, j];
+                            //        sLabel2[counter2, j] = Label2[counter2, j];
+                            //        DebugCode = 3;
+
+                            //        logger.Info("Inserted BusData: " + Hour[counter2, j] + ":" + Minute[counter2, j] + "Lines" + Buslist[data].Details[i].RouteID);
+                            //        counter2++;
+                            //}
+                            //}
                             //同時間帯
                             else if (判定中の時 == NowHour)
                             {
@@ -625,9 +738,9 @@ namespace TestApp
                                         sMinute[counter2, j] = Minute[counter2, j];
                                         sLabel2[counter2, j] = Label2[counter2, j];
                                         DebugCode = 3;
+
+                                        logger.Info("Inserted BusData: " + Hour[counter2, j] + ":" + Minute[counter2, j] + "Lines" + Buslist[data].Details[i].RouteID);
                                         counter2++;
-
-
                                     }
 
                                 }
@@ -643,6 +756,7 @@ namespace TestApp
                                     sHour[counter2, j] = Hour[counter2, j];
                                     sMinute[counter2, j] = Minute[counter2, j];
                                     sLabel2[counter2, j] = Label2[counter2, j];
+                                    logger.Info("Inserted BusData: " + Hour[counter2, j] + ":" + Minute[counter2, j] + "Lines" + Buslist[data].Details[i].RouteID);
                                     counter2++;
 
 
@@ -936,6 +1050,8 @@ namespace TestApp
                 label79.Text = "";
                 label80.Text = "";
             }
+            label108.Text = "なし";
+
             tabPage6.Update();
             logger.Info("BusUtility: バス時刻表データの反映を完了しました。");
 
@@ -956,7 +1072,7 @@ namespace TestApp
             Buslist[93].Details = new List<Details>();
             Buslist[93].Details.Add(new Details(930501, 08, 25, false, 93, 0, 0, 0, 52));
             Buslist[93].Details.Add(new Details(930502, 08, 32, false, 93, 0, 0, 0, 52));
-            Buslist[93].Details.Add(new Details(930503, 08, 35, false, 93, 0, 0, 0, 52));// 2026年7月5日以降で最後の変数をtrueに
+            Buslist[93].Details.Add(new Details(930503, 08, 35, false, 93, 0, 0, 0, 52, true));// 2026年7月5日以降で最後の変数をtrueに
             Buslist[93].Details.Add(new Details(930504, 08, 51, false, 93, 0, 0, 0, 52));
             Buslist[93].Details.Add(new Details(930505, 10, 00, false, 93, 0, 0, 0, 52));
             Buslist[93].Details.Add(new Details(930506, 10, 42, false, 93, 0, 0, 0, 52));
@@ -1033,14 +1149,6 @@ namespace TestApp
             Buslist[99].Details.Add(new Details(990502, 16, 22, false, 99, 0, 0, 0, 54));
             #endregion
 
-            #region 2026年7月ダイヤ改正対応関数(改正後に削除)
-            //2026年7月5日以降、平日93系統8:35発の便は学期休み運休となる
-            if (( DateTime.Now.Year == 2026 && (DateTime.Now.Month == 7 && DateTime.Now.Day >= 5) || DateTime.Now.Month > 7) || DateTime.Now.Year > 2026)
-            {
-                Buslist[93].Details[2] = IsSkipModify(Buslist[93].Details[2], true);
-            }
-
-            #endregion
 
             #region 上り休日
 
@@ -1085,6 +1193,140 @@ namespace TestApp
             logger.Info("BusUtility: 時刻表データを読み込みました。");
 
         }
+        /// <summary>
+        /// バス時刻表の実装の、第2プリセット用コマンド。
+        /// </summary>
+        public void SetBuslistAltn()
+        {
+            //次回適用日: 2026/10/25
+            //内訳: 金沢マラソン実施と交通規制に伴う特別運転計画。
+
+            #region 上り
+            //上りダイヤ・平日
+            //93系統
+            Buslist[93].Details = new List<Details>();
+            Buslist[93].Details.Add(new Details(930501, 08, 25, false, 93, 0, 0, 0, 52));
+            Buslist[93].Details.Add(new Details(930502, 08, 32, false, 93, 0, 0, 0, 52));
+            Buslist[93].Details.Add(new Details(930503, 08, 35, false, 93, 0, 0, 0, 52, true));// 2026年7月5日以降で最後の変数をtrueに
+            Buslist[93].Details.Add(new Details(930504, 08, 51, false, 93, 0, 0, 0, 52));
+            Buslist[93].Details.Add(new Details(930505, 10, 00, false, 93, 0, 0, 0, 52));
+            Buslist[93].Details.Add(new Details(930506, 10, 42, false, 93, 0, 0, 0, 52));
+            Buslist[93].Details.Add(new Details(930507, 14, 13, false, 93, 0, 0, 0, 52));
+            Buslist[93].Details.Add(new Details(930508, 14, 53, false, 93, 0, 0, 0, 52, true));
+            Buslist[93].Details.Add(new Details(930509, 15, 43, false, 93, 0, 0, 0, 52));
+            Buslist[93].Details.Add(new Details(930510, 16, 19, false, 93, 0, 0, 0, 52));
+            Buslist[93].Details.Add(new Details(930511, 16, 35, false, 93, 0, 0, 0, 52));
+            Buslist[93].Details.Add(new Details(930512, 17, 33, false, 93, 0, 0, 0, 52));
+            Buslist[93].Details.Add(new Details(930513, 18, 20, false, 93, 0, 0, 0, 52));
+            Buslist[93].Details.Add(new Details(930514, 18, 39, false, 93, 0, 0, 0, 52));
+            Buslist[93].Details.Add(new Details(930515, 20, 27, false, 93, 0, 0, 0, 52));
+
+            //94系統・田井町止め・若松止め
+            Buslist[94].Details = new List<Details>();
+            Buslist[94].Details.Add(new Details(940501, 08, 43, false, 94, 0, 0, 0, 52));
+            Buslist[94].Details.Add(new Details(940502, 09, 35, false, 94, 0, 0, 0, 52));
+            Buslist[94].Details.Add(new Details(940503, 10, 24, false, 94, 0, 0, 0, 52));
+            Buslist[94].Details.Add(new Details(940504, 11, 40, false, 94, 0, 0, 0, 52));
+            Buslist[94].Details.Add(new Details(940505, 12, 05, false, 94, 0, 0, 0, 55, true));
+            Buslist[94].Details.Add(new Details(940506, 12, 15, false, 94, 0, 0, 0, 52));
+            Buslist[94].Details.Add(new Details(940507, 12, 38, false, 94, 0, 0, 0, 52));
+            Buslist[94].Details.Add(new Details(940528, 12, 50, false, 94, 0, 0, 0, 2, true));
+            Buslist[94].Details.Add(new Details(940509, 13, 00, false, 94, 0, 0, 0, 52));
+            Buslist[94].Details.Add(new Details(940510, 13, 10, false, 94, 0, 0, 0, 52));
+            Buslist[94].Details.Add(new Details(940511, 13, 57, false, 94, 0, 0, 0, 52));
+            Buslist[94].Details.Add(new Details(940512, 14, 40, false, 94, 0, 0, 0, 55, true));
+            Buslist[94].Details.Add(new Details(940513, 14, 43, false, 94, 0, 0, 0, 52, true));
+            Buslist[94].Details.Add(new Details(940514, 15, 00, false, 94, 0, 0, 0, 52));
+            Buslist[94].Details.Add(new Details(940515, 16, 25, false, 94, 0, 0, 0, 55, true));
+            Buslist[94].Details.Add(new Details(940516, 16, 43, false, 94, 0, 0, 0, 52));
+            Buslist[94].Details.Add(new Details(940517, 17, 00, false, 94, 0, 0, 0, 52));
+            Buslist[94].Details.Add(new Details(940518, 17, 15, false, 94, 0, 0, 0, 55, true));
+            Buslist[94].Details.Add(new Details(940519, 18, 07, false, 94, 0, 0, 0, 2, true));
+            Buslist[94].Details.Add(new Details(940520, 18, 15, false, 94, 0, 0, 0, 52));
+            Buslist[94].Details.Add(new Details(940521, 18, 25, false, 94, 0, 0, 0, 52));
+            Buslist[94].Details.Add(new Details(940522, 18, 35, false, 94, 0, 0, 0, 2, true));
+            Buslist[94].Details.Add(new Details(940523, 19, 30, false, 94, 0, 0, 0, 52));
+            Buslist[94].Details.Add(new Details(940524, 19, 40, false, 94, 0, 0, 0, 52));
+            Buslist[94].Details.Add(new Details(940525, 19, 50, false, 94, 0, 0, 0, 55, true));
+            Buslist[94].Details.Add(new Details(940526, 20, 15, false, 94, 0, 0, 0, 52));
+            Buslist[94].Details.Add(new Details(940527, 20, 20, false, 94, 0, 0, 0, 2, true));
+            Buslist[94].Details.Add(new Details(940528, 20, 35, false, 94, 0, 0, 0, 52));
+            Buslist[94].Details.Add(new Details(940529, 20, 49, false, 94, 0, 0, 0, 52));
+            //Buslist[94].Details.Add(new Details(940528, 21, 05, false, 94, 0, 0, 0, 2, true));
+            Buslist[94].Details.Add(new Details(940530, 21, 20, false, 94, 0, 0, 0, 55));
+            Buslist[94].Details.Add(new Details(940531, 21, 30, false, 94, 0, 0, 0, 52));
+
+            //53系統・96系統香林坊止め
+            Buslist[53].Details = new List<Details>();
+            Buslist[53].Details.Add(new Details(530501, 08, 00, false, 53, 0, 0, 0, 53));
+            Buslist[53].Details.Add(new Details(530502, 08, 40, false, 53, 0, 0, 0, 53));
+            Buslist[53].Details.Add(new Details(530503, 09, 05, false, 53, 0, 0, 0, 53));
+            Buslist[53].Details.Add(new Details(530504, 09, 45, false, 53, 0, 0, 0, 53));
+            Buslist[53].Details.Add(new Details(530505, 10, 10, false, 53, 0, 0, 0, 53));
+            Buslist[53].Details.Add(new Details(530506, 10, 40, false, 53, 0, 0, 0, 53));
+            Buslist[53].Details.Add(new Details(530507, 11, 00, false, 53, 0, 0, 0, 53));
+            Buslist[53].Details.Add(new Details(530508, 11, 30, false, 53, 0, 0, 0, 53));
+            Buslist[53].Details.Add(new Details(530509, 12, 20, false, 53, 0, 0, 0, 53));
+            Buslist[53].Details.Add(new Details(530510, 13, 30, false, 53, 0, 0, 0, 53));
+            Buslist[53].Details.Add(new Details(530511, 13, 45, false, 53, 0, 0, 0, 53));
+            Buslist[53].Details.Add(new Details(530512, 14, 48, false, 53, 0, 0, 0, 53));
+            Buslist[53].Details.Add(new Details(530513, 15, 20, false, 53, 0, 0, 0, 53));
+            Buslist[53].Details.Add(new Details(530514, 15, 48, false, 53, 0, 0, 0, 53));
+            Buslist[53].Details.Add(new Details(530515, 16, 30, false, 53, 0, 0, 0, 53));
+            Buslist[53].Details.Add(new Details(530516, 17, 40, false, 53, 0, 0, 0, 53));
+            Buslist[53].Details.Add(new Details(530517, 18, 10, false, 53, 0, 0, 0, 53));
+            Buslist[53].Details.Add(new Details(530518, 18, 55, false, 96, 0, 0, 0, 56));
+            Buslist[53].Details.Add(new Details(530519, 19, 20, false, 53, 0, 0, 0, 53));
+
+            //99系統
+            Buslist[99].Details = new List<Details>();
+            Buslist[99].Details.Add(new Details(990501, 12, 10, false, 99, 0, 0, 0, 54));
+            Buslist[99].Details.Add(new Details(990502, 16, 22, false, 99, 0, 0, 0, 54));
+            #endregion
+
+            #region 上り休日
+
+            //上りダイヤ・休日
+            //93系統
+            Buslist[293].Details = new List<Details>();
+            //Buslist[293].Details.Add(new Details(931501, 08, 40, false, 93, 0, 0, 0, 52));//運休
+            //Buslist[293].Details.Add(new Details(931502, 10, 40, false, 93, 0, 0, 0, 52));//運休
+            Buslist[293].Details.Add(new Details(939047, 11, 25, false, 93, 0, 0, 0, 52));  //石引経由
+            Buslist[293].Details.Add(new Details(931504, 12, 39, false, 93, 0, 0, 0, 52));
+            Buslist[293].Details.Add(new Details(931505, 13, 50, false, 93, 0, 0, 0, 52));
+            Buslist[293].Details.Add(new Details(931502, 14, 40, false, 93, 0, 0, 0, 52));
+            Buslist[293].Details.Add(new Details(931502, 15, 25, false, 93, 0, 0, 0, 52));
+            Buslist[293].Details.Add(new Details(931502, 16, 12, false, 93, 0, 0, 0, 52));
+            Buslist[293].Details.Add(new Details(931502, 17, 45, false, 93, 0, 0, 0, 52));
+            Buslist[293].Details.Add(new Details(931502, 18, 43, false, 93, 0, 0, 0, 52));
+            Buslist[293].Details.Add(new Details(931502, 19, 40, false, 93, 0, 0, 0, 52));
+            Buslist[293].Details.Add(new Details(931502, 20, 40, false, 93, 0, 0, 0, 52));
+
+            //94系統
+            Buslist[294].Details = new List<Details>();
+            //Buslist[294].Details.Add(new Details(941501, 10, 05, false, 94, 0, 0, 0, 52));//運休
+            Buslist[294].Details.Add(new Details(941502, 11, 55, false, 94, 0, 0, 0, 52));
+            Buslist[294].Details.Add(new Details(941503, 17, 10, false, 94, 0, 0, 0, 52));
+            Buslist[294].Details.Add(new Details(941501, 17, 30, false, 94, 0, 0, 0, 52));
+            Buslist[294].Details.Add(new Details(941501, 18, 53, false, 94, 0, 0, 0, 52));
+
+            //96系統
+            Buslist[253].Details = new List<Details>();
+            //Buslist[253].Details.Add(new Details(531501, 08, 30, false, 53, 0, 0, 0, 53));//運休
+            //Buslist[253].Details.Add(new Details(531502, 10, 30, false, 53, 0, 0, 0, 53));//運休
+            Buslist[253].Details.Add(new Details(531503, 12, 40, false, 53, 0, 0, 0, 53));
+            Buslist[253].Details.Add(new Details(531504, 14, 30, false, 53, 0, 0, 0, 53));
+            Buslist[253].Details.Add(new Details(531505, 16, 30, false, 53, 0, 0, 0, 53));
+            Buslist[253].Details.Add(new Details(531506, 19, 00, false, 53, 0, 0, 0, 53));
+
+            //99系統はない
+            //Buslist[299].Details = new List<Details>();
+
+            #endregion
+
+            logger.Info("BusUtility: 時刻表データを読み込みました。");
+
+        }
         public Details IsSkipModify(Details d, bool isSkip)
         {
             d.isSkip = isSkip;
@@ -1092,17 +1334,20 @@ namespace TestApp
         }
 
         /// <summary>
-        /// 時間判定用。返り値: (int)(Hours * 60 + Minutes)
+        /// 時間判定用。返り値: 
         /// </summary>
         /// <param name="Hour">ここに時間を入力。</param>
         /// <param name="Minutes">ここに分を入力。</param>
-        /// <returns></returns>
+        /// <returns>(int)(Hours * 60 + Minutes)</returns>
         public static int TimeUnify(int Hour, int Minutes)
         {
             int data = Hour * 60 + Minutes;
             return data;
         }
-
+        /// <summary>
+        /// 曜日を取得。
+        /// </summary>
+        /// <returns>曜日の文字列。</returns>
         public static string GetNowDayofWeek()
         {
             var theDay = DateTime.Now; //現在の日付
@@ -1110,13 +1355,20 @@ namespace TestApp
             string str = theDay.ToString("dddd", culture);//曜日取得
             return str;
         }
-
+        /// <summary>
+        /// 祝日の判定。
+        /// </summary>
+        /// <returns>祝日かどうかを表すbool値。</returns>
         public static bool GetHoliday_jp()
         {
             bool b = HolidayJp.HolidayJp.IsHoliday(DateTime.Now); //HolidayJpより祝日かどうかを判定
             return b;
         }
-
+        /// <summary>
+        /// 遅延用文字列処理。
+        /// </summary>
+        /// <param name="Delay">遅延時間(分)。</param>
+        /// <returns>表示する実際の文字列。</returns>
         public string DelayProceedure(int Delay)
         {
             string str = "";
@@ -1132,6 +1384,10 @@ namespace TestApp
         }
 
         //ここから開発中の機能
+        /// <summary>
+        /// 未実装。
+        /// </summary>
+        /// <param name="txt">指定の様式に沿って書かれたテキスト。</param>
         public void SetBusDataFromTXT(string txt)
         {
             //分割処理
@@ -1230,7 +1486,13 @@ namespace TestApp
         #endregion
 
         #region [LMSジャンパー]
-
+        /// <summary>
+        /// LMS情報データの型。
+        /// </summary>
+        /// <param name="WeekDay">曜日。月曜から0,1, ... 集中は6。</param>
+        /// <param name="time">n時限。</param>
+        /// <param name="title">教科名。</param>
+        /// <param name="URL">LMSへのアクセスURL。</param>
         public struct LMSData(int WeekDay, int time, string title, string URL)
         {
             public int Weekday = WeekDay;
@@ -1263,16 +1525,26 @@ namespace TestApp
         };
         public bool Notified = false;
         public LoadingFailureIndicator IsLoadFailure = LoadingFailureIndicator.False;
-
+        /// <summary>
+        /// LMS関連データのメインプログラム/完全実行用
+        /// </summary>
         public void SetLMSData()
         {
             SetLMSData(false, false);
         }
+        /// <summary>
+        /// LMS関連データのメインプログラム/GUI更新スキップ用
+        /// </summary>
+        /// <param name="ExportIniOnly"></param>
         public void SetLMSData(bool ExportIniOnly)
         {
             SetLMSData(false, ExportIniOnly);
         }
-
+        /// <summary>
+        /// LMSデータ関連のメインプログラム。
+        /// </summary>
+        /// <param name="setSkip">時間割データのセットを飛ばすかどうか。</param>
+        /// <param name="ExportIniOnly">INIファイルへの書き込み専用かどうか。</param>
         public void SetLMSData(bool setSkip, bool ExportIniOnly)
         {
             if (!ExportIniOnly)
@@ -1282,46 +1554,48 @@ namespace TestApp
                     Trace.TraceInformation("Jsonファイルから読み込みのため、定義はスキップします。");
                     logger.Info("LMSJunper: Jsonファイルからの読み込みのため、定義がスキップされます。");
                 }
-                else if (IsLoadFailure == LoadingFailureIndicator.False)
+                else //if (IsLoadFailure == LoadingFailureIndicator.False)
                 {
                     //エラーで動作が止まる恐れがあるためtry-catchに
-                    try
-                    {
-                        //データ読み込み
+                    //try
+                    //{
+                    //データ読み込み
 
-                        SetLMSDataFromFile();
-                    }
-                    catch (Exception e)
-                    {
-                        //エラータイプ: ロード時のエラー
-                        IsLoadFailure = LoadingFailureIndicator.AutoTrue;
-                        Notified = true;
-                        logger.Error("LMSJumper: LMSデータ設定に失敗しました。");
-                        MessageBox.Show("LMSデータ設定に失敗しました。\n" + e.ToString(), "エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    SetLMSDataFromFile();
+                    /* }
+                     catch (Exception e)
+                     {
+                         //エラータイプ: ロード時のエラー
+                         IsLoadFailure = LoadingFailureIndicator.AutoTrue;
+                         Notified = true;
+                         logger.Error("LMSJumper: LMSデータ設定に失敗しました。");
+                         System.Windows.Forms.MessageBox.Show("LMSデータ設定に失敗しました。\n" + e.ToString(), "エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
 
-                        SetLMSDataManually(IsLoadFailure);
-                    }
-                    if (IsLoadFailure == LoadingFailureIndicator.False && !Notified)
-                    {
-                        //成功時
-                        //Notified = true;
-                        //MessageBox.Show("LMSデータ設定を読み込みました。", "通知", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                         SetLMSDataManually(IsLoadFailure);
+                     }
+                     if (IsLoadFailure == LoadingFailureIndicator.False && !Notified)
+                     {
+                         //成功時
+                         //Notified = true;
+                         //MessageBox.Show("LMSデータ設定を読み込みました。", "通知", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
-                    }
+                     }
+                    */
                 }
-                else
+                /*else
                 {
                     if (!Notified)
                     {
                         //エラータイプ: 設定により意図的に作用させている 
                         //補足: 内部のデータは削除済みのため、現在これは用いない
                         Notified = true;
-                        MessageBox.Show("LMSデータ設定を内蔵データで行います。", "通知", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        System.Windows.Forms.MessageBox.Show("LMSデータ設定を内蔵データで行います。", "通知", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
                     }
                     SetLMSDataManually(IsLoadFailure);
 
                 }
+                */
 
                 Setinidata();
 
@@ -1385,9 +1659,11 @@ namespace TestApp
             }
 
             SetToolTip();
-            logger.Info("LMSJumper: ツールチップ設定が完了しました。");
+            logger.Info("LMSJumper: ツールチップ設定が完了しました。データの書き込みを行います。");
 
             data["General"]["StartTab"] = StartPage.ToString();
+            data["General"]["ChargeErrorReportLimit"] = ChargeErrorReportLimit.ToString();
+            logger.Info("Wrote: \"General\" Section");
             //ラベル登録
             data["Monday"]["Label1"] = DataList[0, 0].Title.Replace("\n", "");
             data["Monday"]["Label2"] = DataList[0, 1].Title.Replace("\n", "");
@@ -1437,7 +1713,7 @@ namespace TestApp
             data["Other"]["Label4"] = DataList[6, 3].Title.Replace("\n", "");
             data["Other"]["Label5"] = DataList[6, 4].Title.Replace("\n", "");
             data["Other"]["Label6"] = DataList[6, 5].Title.Replace("\n", "");
-
+            logger.Info("Wrote: Label Section");
             //リンク登録
             data["Monday"]["Link1"] = DataList[0, 0].URL;
             data["Monday"]["Link2"] = DataList[0, 1].URL;
@@ -1487,9 +1763,9 @@ namespace TestApp
             data["Other"]["Link4"] = DataList[6, 3].URL;
             data["Other"]["Link5"] = DataList[6, 4].URL;
             data["Other"]["Link6"] = DataList[6, 5].URL;
-
+            logger.Info("Wrote: Link Section");
             data["Browser"]["BrowserPath"] = BrowserPath;
-
+            logger.Info("Wrote: \"Browser\" Section");
             data["attend"]["mon1"] = attendstate[0, 0, 1] + "/" + attendstate[0, 0, 0];
             data["attend"]["mon2"] = attendstate[0, 1, 1] + "/" + attendstate[0, 1, 0];
             data["attend"]["mon3"] = attendstate[0, 2, 1] + "/" + attendstate[0, 2, 0];
@@ -1538,7 +1814,7 @@ namespace TestApp
             data["attend"]["oth4"] = attendstate[6, 3, 1] + "/" + attendstate[6, 3, 0];
             data["attend"]["oth5"] = attendstate[6, 4, 1] + "/" + attendstate[6, 4, 0];
             data["attend"]["oth6"] = attendstate[6, 5, 1] + "/" + attendstate[6, 5, 0];
-
+            logger.Info("Wrote: \"Attend\" Section");
             data["syllabus"]["mon1"] = syllabusURL[0, 0, 0];
             data["syllabus"]["mon2"] = syllabusURL[0, 1, 0];
             data["syllabus"]["mon3"] = syllabusURL[0, 2, 0];
@@ -1587,9 +1863,11 @@ namespace TestApp
             data["syllabus"]["oth4"] = syllabusURL[6, 3, 0];
             data["syllabus"]["oth5"] = syllabusURL[6, 4, 0];
             data["syllabus"]["oth6"] = syllabusURL[6, 5, 0];
+            logger.Info("Wrote: \"Syllabus\" Section");
             data["Status"]["WiFiInstanceName"] = InternetInstanceName;
-
-            if (listBox2.Items.Count > 0)
+            data["Status"]["ClosingMode"] = ClosingMode.ToString();
+            logger.Info("Wrote: \"Status\" Section");
+            if (listBox2.Items.Count >= 0)
             {
                 int index = 0;
                 if (UserLink.Count > 0 && UserLinkLabel.Count > 0)
@@ -1617,7 +1895,8 @@ namespace TestApp
                     }
                 }
             }
-            if (listBox3.Items.Count > 0)
+            logger.Info("Wrote: \"UserLink\" Section");
+            if (listBox3.Items.Count >= 0)
             {
                 int index = 0;
                 if (HomeworkList.Count > 0)
@@ -1629,6 +1908,7 @@ namespace TestApp
                         data["Homework"]["Description" + (i + 1).ToString()] = HomeworkList[i].Description;
                         data["Homework"]["Deadline" + (i + 1).ToString()] = HomeworkList[i].Deadline.ToString("yyyy/MM/dd HH:mm");
                         data["Homework"]["subject" + (i + 1).ToString()] = HomeworkList[i].subject;
+                        data["Homework"]["Picture" + (i + 1).ToString()] = HomeworkList[i].picture;
                         index++;
                     }
                 }
@@ -1641,6 +1921,7 @@ namespace TestApp
                         data["Homework"].RemoveKey("Description" + (i + 1).ToString());
                         data["Homework"].RemoveKey("Deadline" + (i + 1).ToString());
                         data["Homework"].RemoveKey("subject" + (i + 1).ToString());
+                        data["Homework"].RemoveKey("Picture" + (i + 1).ToString());
                     }
                     else
                     {
@@ -1648,9 +1929,12 @@ namespace TestApp
                     }
                 }
             }
-
-
-
+            logger.Info("Wrote: \"Homework\" Section");
+            data["Bus"]["IntervalValue00"] = IntervalValue[0, 0].ToString();
+            data["Bus"]["IntervalValue01"] = IntervalValue[0, 1].ToString();
+            data["Bus"]["IntervalValue10"] = IntervalValue[1, 0].ToString();
+            data["Bus"]["IntervalValue11"] = IntervalValue[1, 1].ToString();
+            logger.Info("Wrote: \"Bus\" Section");
             Settings = data;
 
 
@@ -1668,7 +1952,6 @@ namespace TestApp
         /// <summary>
         /// 設定ファイルからLMSデータを読み込んでセットする関数。
         /// </summary>
-        /// <param name="path"></param>
         public void SetLMSDataFromFile()
         {
 
@@ -1742,7 +2025,7 @@ namespace TestApp
 
                     }
                     DataList[i, j].Title = data[Weekday][str1];
-                    DataList[i, j].Title = t改行する(DataList[i, j].Title);
+                    DataList[i, j].Title = t改行する_日本語改良版(DataList[i, j].Title);
                     DataList[i, j].URL = data[Weekday][str2];
                     DataList[i, j].Weekday = i;
                     DataList[i, j].Time = j;
@@ -1753,7 +2036,98 @@ namespace TestApp
             }
             logger.Info("LMSJumper: 設定からLMSをデータを読み込みました。");
         }
+        /// <summary>
+        /// LMSデータ設定初期実行用。
+        /// </summary>
+        /// <param name="data">iniファイル形式データ。</param>
+        public void SetLMSDataFromFile_2(IniData data)
+        {
 
+
+            for (int i = 0; i < 7; i++)
+            {
+                string Weekday = "";
+                string weekday2 = "";
+                switch (i)
+                {
+                    case 0:
+                        Weekday = "Monday";
+                        weekday2 = "mon";
+                        break;
+                    case 1:
+                        Weekday = "Tuesday";
+                        weekday2 = "tue";
+                        break;
+                    case 2:
+                        Weekday = "Wednesday";
+                        weekday2 = "wed";
+                        break;
+                    case 3:
+                        Weekday = "Thursday";
+                        weekday2 = "thu";
+                        break;
+                    case 4:
+                        Weekday = "Friday";
+                        weekday2 = "fri";
+                        break;
+                    case 5:
+                        Weekday = "Saturday";
+                        weekday2 = "sat";
+                        break;
+                    case 6:
+                        Weekday = "Other";
+                        weekday2 = "oth";
+                        break;
+                }
+                for (int j = 0; j < 6; j++)
+                {
+                    string str1 = "";
+                    string str2 = "";
+                    switch (j)
+                    {
+                        case 0:
+                            str1 = "Label1";
+                            str2 = "Link1";
+                            break;
+                        case 1:
+                            str1 = "Label2";
+                            str2 = "Link2";
+                            break;
+                        case 2:
+                            str1 = "Label3";
+                            str2 = "Link3";
+                            break;
+                        case 3:
+                            str1 = "Label4";
+                            str2 = "Link4";
+                            break;
+                        case 4:
+                            str1 = "Label5";
+                            str2 = "Link5";
+                            break;
+                        case 5:
+                            str1 = "Label6";
+                            str2 = "Link6";
+                            break;
+
+                    }
+                    DataList[i, j].Title = data[Weekday][str1];
+                    DataList[i, j].Title = t改行する_日本語改良版(DataList[i, j].Title);
+                    DataList[i, j].URL = data[Weekday][str2];
+                    DataList[i, j].Weekday = i;
+                    DataList[i, j].Time = j;
+                    attendstate[i, j, 0] = data["attend"][weekday2 + (j + 1).ToString()].Split("/")[1];
+                    attendstate[i, j, 1] = data["attend"][weekday2 + (j + 1).ToString()].Split("/")[0];
+                    syllabusURL[i, j, 0] = data["syllabus"][weekday2 + (j + 1).ToString()];
+                }
+            }
+            logger.Info("LMSJumper: 設定からLMSをデータを読み込みました。");
+        }
+        /// <summary>
+        /// 自動改行処理。
+        /// </summary>
+        /// <param name="str">もとのstring。</param>
+        /// <returns>改行文字がセットされたstring。</returns>
         public string t改行する(string str)
         {
             if (str.Length >= 10)
@@ -1768,6 +2142,89 @@ namespace TestApp
             }
             return str;
         }
+        /// <summary>
+        /// 自動改行/日本語配慮版。
+        /// </summary>
+        /// <param name="text">もとのテキスト。</param>
+        /// <param name="width">改行文字数。</param>
+        /// <returns>改行済みテキスト。</returns>
+        public static string t改行する_日本語改良版(string text, int width = 8)
+        {
+            if (string.IsNullOrEmpty(text))
+                return text;
+
+            text = text.TrimEnd('\r', '\n');
+            StringBuilder result = new();
+
+            // 改行候補となる文字
+            string breakChars = " 、。・:：)]）】」』／";
+
+            int pos = 0;
+            int counter8 = 0;
+
+            while (pos < text.Length)
+            {
+                // 残りがwidth以下なら終了
+                if (text.Length - pos <= width)
+                {
+                    result.Append(text.Substring(pos));
+                    break;
+                }
+
+                int ideal = pos + width;
+                int breakPos = -1;
+
+                //-----------------------------------
+                // ① 後ろへ最大2文字探す
+                //-----------------------------------
+                for (int i = ideal; i <= Math.Min(ideal + 2, text.Length - 1); i++)
+                {
+                    if (breakChars.Contains(text[i]))
+                    {
+                        breakPos = i + 1;
+                        break;
+                    }
+                }
+
+                //-----------------------------------
+                // ② 見つからなければ前へ最大2文字探す
+                //-----------------------------------
+                if (breakPos == -1)
+                {
+                    for (int i = ideal - 1; i >= Math.Max(pos + 1, ideal - 2); i--)
+                    {
+                        if (breakChars.Contains(text[i]))
+                        {
+                            breakPos = i + 1;
+                            break;
+                        }
+                    }
+                }
+
+                //-----------------------------------
+                // ③ 見つからなければ8文字で改行
+                //-----------------------------------
+                if (breakPos == -1)
+                    breakPos = ideal;
+
+                result.Append(text.Substring(pos, breakPos - pos));
+                if (text.Substring(pos, breakPos - pos).Length >= 5 && text.Substring(pos, breakPos - pos).Length <= 8)
+                {
+                    //改行候補が9文字目以降にあるときの表示バグ改善用。
+                    result.Append('\n');
+                }
+
+                pos = breakPos;
+
+            }
+
+            string str = result.ToString().TrimEnd('\r', '\n');
+
+            return str;
+        }
+        /// <summary>
+        /// 謎。
+        /// </summary>
         public static void Setinidata()
         {
 
@@ -1883,14 +2340,16 @@ namespace TestApp
             public string URL = URL;
         }
 
-
+        /// <summary>
+        /// GoodbyeLMSPage #バイバイ金大LMS からエクスポートしたjsonからLMSデータの抽出・設定を行う。
+        /// </summary>
         public async void SetLMSDataFromjson()
         {
             await SetLMSDataFromjson(false);
         }
 
         /// <summary>
-        /// #バイバイ金大LMS からエクスポートしたjsonからLMSデータの抽出・設定を行う。
+        /// GoodbyeLMSPage #バイバイ金大LMS からエクスポートしたjsonからLMSデータの抽出・設定を行う。
         /// </summary>
         public async Task SetLMSDataFromjson(bool b演出)
         {
@@ -1928,7 +2387,7 @@ namespace TestApp
                         if (b演出)
                         {
                             Form3.Msg = "ファイルを開いています...";
-                            
+
                             Form3.Progress = 0;
                             await Task.Delay(800);
 
@@ -1938,7 +2397,7 @@ namespace TestApp
                         if (b演出)
                         {
                             Form3.Msg = "ファイルを読み込んでいます...";
-                            
+
                             Form3.Progress = 15;
                             await Task.Delay(1200);
 
@@ -1956,7 +2415,7 @@ namespace TestApp
                         if (b演出)
                         {
                             Form3.Msg = "ファイルの情報を取得しています...";
-                            
+
                             Form3.Progress = 30;
                             await Task.Delay(1500);
 
@@ -2033,7 +2492,20 @@ namespace TestApp
                             await Task.Delay(500);
                         }
 
-
+                        for (int i = 0; i < 7; i++)
+                        {
+                            for (int j = 0; j < 6; j++)
+                            {
+                                for (int k = 0; k < 2; k++)
+                                {
+                                    if (attendstate[i, j, k] == null)
+                                    {
+                                        attendstate[i, j, k] = "0";
+                                    }
+                                }
+                            }
+                        }
+                        SetToolTip();
                         SetLMSData(true, false);
                         if (b演出)
                         {
@@ -2048,7 +2520,7 @@ namespace TestApp
                         }
 
                         logger.Info("LMSJumper: Jsonファイルからのデータを読み込みました。");
-                        MessageBox.Show("データのインポートに成功しました。", "インポート完了", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        System.Windows.Forms.MessageBox.Show("データのインポートに成功しました。", "インポート完了", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     }
                     catch (Exception e)
                     {
@@ -2066,10 +2538,10 @@ namespace TestApp
 
         }
         /// <summary>
-        /// リンクを開く。
+        /// 時間割からリンクを開く。
         /// </summary>
-        /// <param name="Weekday"></param>
-        /// <param name="Time"></param>
+        /// <param name="Weekday">曜日。</param>
+        /// <param name="Time">時限。</param>
         public void LinkExecute(int Weekday, int Time, MouseButtons Mouse)
         {
             StartAudio(2, false);
@@ -2091,6 +2563,10 @@ namespace TestApp
             }
 
         }
+        /// <summary>
+        /// 任意のURLを設定されたブラウザで開く。
+        /// </summary>
+        /// <param name="URL">開きたいURL。</param>
         public void LinkExecute(string URL)
         {
             if (BrowserPath.Contains("Chrome"))
@@ -2147,6 +2623,12 @@ namespace TestApp
         {
             return SetBrowser(x86, false);
         }
+        /// <summary>
+        /// ブラウザーのパスをセットする。
+        /// </summary>
+        /// <param name="x86">Program Files (x86) を規定で開くかどうか。</param>
+        /// <param name="AppData">Appdataを規定で開くかどうか。</param>
+        /// <returns></returns>
         public string SetBrowser(bool x86, bool AppData)
         {
             OpenFileDialog ofd = new OpenFileDialog();
@@ -2178,60 +2660,73 @@ namespace TestApp
             }
 
         }
-
+        /// <summary>
+        /// ツールチップの設定。
+        /// </summary>
         public void SetToolTip()
         {
-            toolTip1.SetToolTip(linkLabel1, "教科名: " + DataList[0, 0].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(0) + "\n時限: 1" + "\n出席: " + attendstate[0, 0, 1] + "/" + attendstate[0, 0, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel2, "教科名: " + DataList[0, 1].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(0) + "\n時限: 2" + "\n出席: " + attendstate[0, 1, 1] + "/" + attendstate[0, 1, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel3, "教科名: " + DataList[0, 2].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(0) + "\n時限: 3" + "\n出席: " + attendstate[0, 2, 1] + "/" + attendstate[0, 2, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel4, "教科名: " + DataList[0, 3].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(0) + "\n時限: 4" + "\n出席: " + attendstate[0, 3, 1] + "/" + attendstate[0, 3, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel5, "教科名: " + DataList[0, 4].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(0) + "\n時限: 5" + "\n出席: " + attendstate[0, 4, 1] + "/" + attendstate[0, 4, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel6, "教科名: " + DataList[0, 5].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(0) + "\n時限: 6" + "\n出席: " + attendstate[0, 5, 1] + "/" + attendstate[0, 5, 0] + "\n右クリックでオプションを表示");
+            try
+            {
+                toolTip1.SetToolTip(linkLabel1, "教科名: " + DataList[0, 0].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(0) + "\n時限: 1" + "\n出席: " + attendstate[0, 0, 1] + "/" + attendstate[0, 0, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel2, "教科名: " + DataList[0, 1].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(0) + "\n時限: 2" + "\n出席: " + attendstate[0, 1, 1] + "/" + attendstate[0, 1, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel3, "教科名: " + DataList[0, 2].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(0) + "\n時限: 3" + "\n出席: " + attendstate[0, 2, 1] + "/" + attendstate[0, 2, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel4, "教科名: " + DataList[0, 3].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(0) + "\n時限: 4" + "\n出席: " + attendstate[0, 3, 1] + "/" + attendstate[0, 3, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel5, "教科名: " + DataList[0, 4].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(0) + "\n時限: 5" + "\n出席: " + attendstate[0, 4, 1] + "/" + attendstate[0, 4, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel6, "教科名: " + DataList[0, 5].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(0) + "\n時限: 6" + "\n出席: " + attendstate[0, 5, 1] + "/" + attendstate[0, 5, 0] + "\n右クリックでオプションを表示");
 
-            toolTip1.SetToolTip(linkLabel7, "教科名: " + DataList[1, 0].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(1) + "\n時限: 1" + "\n出席: " + attendstate[1, 0, 1] + "/" + attendstate[1, 0, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel8, "教科名: " + DataList[1, 1].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(1) + "\n時限: 2" + "\n出席: " + attendstate[1, 1, 1] + "/" + attendstate[1, 1, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel9, "教科名: " + DataList[1, 2].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(1) + "\n時限: 3" + "\n出席: " + attendstate[1, 2, 1] + "/" + attendstate[1, 2, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel10, "教科名: " + DataList[1, 3].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(1) + "\n時限: 4" + "\n出席: " + attendstate[1, 3, 1] + "/" + attendstate[1, 3, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel11, "教科名: " + DataList[1, 4].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(1) + "\n時限: 5" + "\n出席: " + attendstate[1, 4, 1] + "/" + attendstate[1, 4, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel12, "教科名: " + DataList[1, 5].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(1) + "\n時限: 6" + "\n出席: " + attendstate[1, 5, 1] + "/" + attendstate[1, 5, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel7, "教科名: " + DataList[1, 0].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(1) + "\n時限: 1" + "\n出席: " + attendstate[1, 0, 1] + "/" + attendstate[1, 0, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel8, "教科名: " + DataList[1, 1].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(1) + "\n時限: 2" + "\n出席: " + attendstate[1, 1, 1] + "/" + attendstate[1, 1, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel9, "教科名: " + DataList[1, 2].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(1) + "\n時限: 3" + "\n出席: " + attendstate[1, 2, 1] + "/" + attendstate[1, 2, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel10, "教科名: " + DataList[1, 3].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(1) + "\n時限: 4" + "\n出席: " + attendstate[1, 3, 1] + "/" + attendstate[1, 3, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel11, "教科名: " + DataList[1, 4].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(1) + "\n時限: 5" + "\n出席: " + attendstate[1, 4, 1] + "/" + attendstate[1, 4, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel12, "教科名: " + DataList[1, 5].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(1) + "\n時限: 6" + "\n出席: " + attendstate[1, 5, 1] + "/" + attendstate[1, 5, 0] + "\n右クリックでオプションを表示");
 
-            toolTip1.SetToolTip(linkLabel13, "教科名: " + DataList[2, 0].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(2) + "\n時限: 1" + "\n出席: " + attendstate[2, 0, 1] + "/" + attendstate[2, 0, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel14, "教科名: " + DataList[2, 1].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(2) + "\n時限: 2" + "\n出席: " + attendstate[2, 1, 1] + "/" + attendstate[2, 1, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel15, "教科名: " + DataList[2, 2].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(2) + "\n時限: 3" + "\n出席: " + attendstate[2, 2, 1] + "/" + attendstate[2, 2, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel16, "教科名: " + DataList[2, 3].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(2) + "\n時限: 4" + "\n出席: " + attendstate[2, 3, 1] + "/" + attendstate[2, 3, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel17, "教科名: " + DataList[2, 4].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(2) + "\n時限: 5" + "\n出席: " + attendstate[2, 4, 1] + "/" + attendstate[2, 4, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel18, "教科名: " + DataList[2, 5].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(2) + "\n時限: 6" + "\n出席: " + attendstate[2, 5, 1] + "/" + attendstate[2, 5, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel13, "教科名: " + DataList[2, 0].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(2) + "\n時限: 1" + "\n出席: " + attendstate[2, 0, 1] + "/" + attendstate[2, 0, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel14, "教科名: " + DataList[2, 1].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(2) + "\n時限: 2" + "\n出席: " + attendstate[2, 1, 1] + "/" + attendstate[2, 1, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel15, "教科名: " + DataList[2, 2].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(2) + "\n時限: 3" + "\n出席: " + attendstate[2, 2, 1] + "/" + attendstate[2, 2, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel16, "教科名: " + DataList[2, 3].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(2) + "\n時限: 4" + "\n出席: " + attendstate[2, 3, 1] + "/" + attendstate[2, 3, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel17, "教科名: " + DataList[2, 4].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(2) + "\n時限: 5" + "\n出席: " + attendstate[2, 4, 1] + "/" + attendstate[2, 4, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel18, "教科名: " + DataList[2, 5].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(2) + "\n時限: 6" + "\n出席: " + attendstate[2, 5, 1] + "/" + attendstate[2, 5, 0] + "\n右クリックでオプションを表示");
 
-            toolTip1.SetToolTip(linkLabel19, "教科名: " + DataList[3, 0].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(3) + "\n時限: 1" + "\n出席: " + attendstate[3, 0, 1] + "/" + attendstate[3, 0, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel20, "教科名: " + DataList[3, 1].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(3) + "\n時限: 2" + "\n出席: " + attendstate[3, 1, 1] + "/" + attendstate[3, 1, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel21, "教科名: " + DataList[3, 2].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(3) + "\n時限: 3" + "\n出席: " + attendstate[3, 2, 1] + "/" + attendstate[3, 2, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel22, "教科名: " + DataList[3, 3].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(3) + "\n時限: 4" + "\n出席: " + attendstate[3, 3, 1] + "/" + attendstate[3, 3, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel23, "教科名: " + DataList[3, 4].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(3) + "\n時限: 5" + "\n出席: " + attendstate[3, 4, 1] + "/" + attendstate[3, 4, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel24, "教科名: " + DataList[3, 5].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(3) + "\n時限: 6" + "\n出席: " + attendstate[3, 5, 1] + "/" + attendstate[3, 5, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel19, "教科名: " + DataList[3, 0].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(3) + "\n時限: 1" + "\n出席: " + attendstate[3, 0, 1] + "/" + attendstate[3, 0, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel20, "教科名: " + DataList[3, 1].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(3) + "\n時限: 2" + "\n出席: " + attendstate[3, 1, 1] + "/" + attendstate[3, 1, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel21, "教科名: " + DataList[3, 2].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(3) + "\n時限: 3" + "\n出席: " + attendstate[3, 2, 1] + "/" + attendstate[3, 2, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel22, "教科名: " + DataList[3, 3].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(3) + "\n時限: 4" + "\n出席: " + attendstate[3, 3, 1] + "/" + attendstate[3, 3, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel23, "教科名: " + DataList[3, 4].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(3) + "\n時限: 5" + "\n出席: " + attendstate[3, 4, 1] + "/" + attendstate[3, 4, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel24, "教科名: " + DataList[3, 5].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(3) + "\n時限: 6" + "\n出席: " + attendstate[3, 5, 1] + "/" + attendstate[3, 5, 0] + "\n右クリックでオプションを表示");
 
-            toolTip1.SetToolTip(linkLabel25, "教科名: " + DataList[4, 0].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(4) + "\n時限: 1" + "\n出席: " + attendstate[4, 0, 1] + "/" + attendstate[4, 0, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel26, "教科名: " + DataList[4, 1].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(4) + "\n時限: 2" + "\n出席: " + attendstate[4, 1, 1] + "/" + attendstate[4, 1, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel27, "教科名: " + DataList[4, 2].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(4) + "\n時限: 3" + "\n出席: " + attendstate[4, 2, 1] + "/" + attendstate[4, 2, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel28, "教科名: " + DataList[4, 3].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(4) + "\n時限: 4" + "\n出席: " + attendstate[4, 3, 1] + "/" + attendstate[4, 3, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel29, "教科名: " + DataList[4, 4].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(4) + "\n時限: 5" + "\n出席: " + attendstate[4, 4, 1] + "/" + attendstate[4, 4, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel30, "教科名: " + DataList[4, 5].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(4) + "\n時限: 6" + "\n出席: " + attendstate[4, 5, 1] + "/" + attendstate[4, 5, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel25, "教科名: " + DataList[4, 0].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(4) + "\n時限: 1" + "\n出席: " + attendstate[4, 0, 1] + "/" + attendstate[4, 0, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel26, "教科名: " + DataList[4, 1].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(4) + "\n時限: 2" + "\n出席: " + attendstate[4, 1, 1] + "/" + attendstate[4, 1, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel27, "教科名: " + DataList[4, 2].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(4) + "\n時限: 3" + "\n出席: " + attendstate[4, 2, 1] + "/" + attendstate[4, 2, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel28, "教科名: " + DataList[4, 3].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(4) + "\n時限: 4" + "\n出席: " + attendstate[4, 3, 1] + "/" + attendstate[4, 3, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel29, "教科名: " + DataList[4, 4].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(4) + "\n時限: 5" + "\n出席: " + attendstate[4, 4, 1] + "/" + attendstate[4, 4, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel30, "教科名: " + DataList[4, 5].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(4) + "\n時限: 6" + "\n出席: " + attendstate[4, 5, 1] + "/" + attendstate[4, 5, 0] + "\n右クリックでオプションを表示");
 
-            toolTip1.SetToolTip(linkLabel31, "教科名: " + DataList[5, 0].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(5) + "\n時限: 1" + "\n出席: " + attendstate[5, 0, 1] + "/" + attendstate[5, 0, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel32, "教科名: " + DataList[5, 1].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(5) + "\n時限: 2" + "\n出席: " + attendstate[5, 1, 1] + "/" + attendstate[5, 1, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel33, "教科名: " + DataList[5, 2].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(5) + "\n時限: 3" + "\n出席: " + attendstate[5, 2, 1] + "/" + attendstate[5, 2, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel34, "教科名: " + DataList[5, 3].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(5) + "\n時限: 4" + "\n出席: " + attendstate[5, 3, 1] + "/" + attendstate[5, 3, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel35, "教科名: " + DataList[5, 4].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(5) + "\n時限: 5" + "\n出席: " + attendstate[5, 4, 1] + "/" + attendstate[5, 4, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel36, "教科名: " + DataList[5, 5].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(5) + "\n時限: 6" + "\n出席: " + attendstate[5, 5, 1] + "/" + attendstate[5, 5, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel31, "教科名: " + DataList[5, 0].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(5) + "\n時限: 1" + "\n出席: " + attendstate[5, 0, 1] + "/" + attendstate[5, 0, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel32, "教科名: " + DataList[5, 1].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(5) + "\n時限: 2" + "\n出席: " + attendstate[5, 1, 1] + "/" + attendstate[5, 1, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel33, "教科名: " + DataList[5, 2].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(5) + "\n時限: 3" + "\n出席: " + attendstate[5, 2, 1] + "/" + attendstate[5, 2, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel34, "教科名: " + DataList[5, 3].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(5) + "\n時限: 4" + "\n出席: " + attendstate[5, 3, 1] + "/" + attendstate[5, 3, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel35, "教科名: " + DataList[5, 4].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(5) + "\n時限: 5" + "\n出席: " + attendstate[5, 4, 1] + "/" + attendstate[5, 4, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel36, "教科名: " + DataList[5, 5].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(5) + "\n時限: 6" + "\n出席: " + attendstate[5, 5, 1] + "/" + attendstate[5, 5, 0] + "\n右クリックでオプションを表示");
 
-            toolTip1.SetToolTip(linkLabel37, "教科名: " + DataList[6, 0].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(6) + "\n時限: 1" + "\n出席: " + attendstate[6, 0, 1] + "/" + attendstate[6, 0, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel38, "教科名: " + DataList[6, 1].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(6) + "\n時限: 2" + "\n出席: " + attendstate[6, 1, 1] + "/" + attendstate[6, 1, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel39, "教科名: " + DataList[6, 2].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(6) + "\n時限: 3" + "\n出席: " + attendstate[6, 2, 1] + "/" + attendstate[6, 2, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel40, "教科名: " + DataList[6, 3].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(6) + "\n時限: 4" + "\n出席: " + attendstate[6, 3, 1] + "/" + attendstate[6, 3, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel41, "教科名: " + DataList[6, 4].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(6) + "\n時限: 5" + "\n出席: " + attendstate[6, 4, 1] + "/" + attendstate[6, 4, 0] + "\n右クリックでオプションを表示");
-            toolTip1.SetToolTip(linkLabel42, "教科名: " + DataList[6, 5].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(6) + "\n時限: 6" + "\n出席: " + attendstate[6, 5, 1] + "/" + attendstate[6, 5, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel37, "教科名: " + DataList[6, 0].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(6) + "\n時限: 1" + "\n出席: " + attendstate[6, 0, 1] + "/" + attendstate[6, 0, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel38, "教科名: " + DataList[6, 1].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(6) + "\n時限: 2" + "\n出席: " + attendstate[6, 1, 1] + "/" + attendstate[6, 1, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel39, "教科名: " + DataList[6, 2].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(6) + "\n時限: 3" + "\n出席: " + attendstate[6, 2, 1] + "/" + attendstate[6, 2, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel40, "教科名: " + DataList[6, 3].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(6) + "\n時限: 4" + "\n出席: " + attendstate[6, 3, 1] + "/" + attendstate[6, 3, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel41, "教科名: " + DataList[6, 4].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(6) + "\n時限: 5" + "\n出席: " + attendstate[6, 4, 1] + "/" + attendstate[6, 4, 0] + "\n右クリックでオプションを表示");
+                toolTip1.SetToolTip(linkLabel42, "教科名: " + DataList[6, 5].Title.Replace("\n", "") + "\n曜日: " + IntToWeekDay(6) + "\n時限: 6" + "\n出席: " + attendstate[6, 5, 1] + "/" + attendstate[6, 5, 0] + "\n右クリックでオプションを表示");
+            }
+            catch (NullReferenceException e)
+            {
+                logger.Warn("エラーが発生しましたが、続行します。");
+            }
 
         }
-
+        /// <summary>
+        /// 曜日のint→string変換。
+        /// </summary>
+        /// <param name="i">曜日を表す数字。</param>
+        /// <returns>曜日のテキスト。</returns>
         public string IntToWeekDay(int i)
         {
             string str = "";
@@ -2272,7 +2767,10 @@ namespace TestApp
         #endregion
 
         #region [FileClipper]
-
+        /// <summary>
+        /// FileClipper用: ファイルを開く。
+        /// </summary>
+        /// <param name="FilePath">ファイルパス.。</param>
         public void OpenFile(string FilePath)
         {
             System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{FilePath}\"");
@@ -2284,6 +2782,9 @@ namespace TestApp
         #region [Readme]
 
         public static bool Nav;
+        /// <summary>
+        /// 学務情報サービスへの自動ナビゲート。
+        /// </summary>
         public void CreateReadme()
         {
             /*
@@ -2368,20 +2869,34 @@ namespace TestApp
         {
 
         }
-
+        /// <summary>
+        /// 設定(Form2)を開く。
+        /// </summary>
+        /// <param name="sender"></param>
+        /// <param name="e"></param>
         private void button7_Click(object sender, EventArgs e)
         {
             StartAudio(2, false);
+
             if (form2 == null)
             {
                 // フォームを生成して、表示します
                 form2 = new Form2();
+
+                form2.FormClosed += (s, args) =>
+                {
+                     SetLMSData(false, true);
+                };
                 form2.Show();
             }
 
             if (form2.IsDisposed == true)
             {
                 form2 = new Form2();
+                form2.FormClosed += (s, args) =>
+                {
+                    SetLMSData(false, true);
+                };
                 form2.Show();
             }
 
@@ -2391,8 +2906,9 @@ namespace TestApp
                 form2.Activate();
             }
             logger.Info("main: 設定を表示します。Form2が展開されました。");
-        }
 
+        }
+        //それぞれのリンククリックイベント
         private void linkLabel1_LinkClicked(object sender, LinkLabelLinkClickedEventArgs e)
         {
             int Weekday = 0;
@@ -2729,6 +3245,7 @@ namespace TestApp
             linkLabel42.LinkVisited = true;
             LinkExecute(Weekday, Time, e.Button);
         }
+        //終わり
 
         private void button1_Click(object sender, EventArgs e)
         {
@@ -2769,27 +3286,40 @@ namespace TestApp
                 form2.Activate();
             }
         }
-
+        /// <summary>
+        /// クリック時のSE実装イベント。
+        /// </summary>
+        /// <param name="number">鳴らす音声の番号。</param>
+        /// <param name="stop"></param>
         public void StartAudio(int number, bool stop)
         {
             if (!stop)
             {
-                push[0] = new AudioFileReader("push0.mp3");
-                push[1] = new AudioFileReader("push1.mp3");
-                push[2] = new AudioFileReader("push2.mp3");
-                var outputDevice = new WaveOutEvent();
-                outputDevice.Init(push[number]);
-                switch (number)
+                try
                 {
-                    case 1:
-                        outputDevice.Volume = (float)0.15;
-                        break;
-                    default:
-                        outputDevice.Volume = (float)1;
-                        break;
+                    push[0] = new AudioFileReader("push0.mp3");
+                    push[1] = new AudioFileReader("push1.mp3");
+                    push[2] = new AudioFileReader("push2.mp3");
+                    var outputDevice = new WaveOutEvent();
+                    outputDevice.Init(push[number]);
+                    /*
+                    switch (number)
+                    {
+                        case 1:
+                            outputDevice.Volume = (float)0.15;
+                            break;
+                        default:
+                            outputDevice.Volume = (float)1;
+                            break;
 
+                    }
+                    */
+                    outputDevice.Play();
                 }
-                outputDevice.Play();
+                catch (Exception ex)
+                {
+                    logger.Error("main: 音声再生に失敗しました。エラー内容: " + ex.Message);
+                }
             }
         }
 
@@ -2846,17 +3376,21 @@ namespace TestApp
             OpenFile(listBox1.SelectedItem.ToString());
         }
 
-        private void DragEnter(object sender, DragEventArgs e)
+        private void DragEnter(object sender, System.Windows.Forms.DragEventArgs e)
         {
-            e.Effect = DragDropEffects.All;
+            e.Effect = System.Windows.Forms.DragDropEffects.All;
         }
-
-        private void DragDrop(object sender, DragEventArgs e)
+        /// <summary>
+        /// ドラッグアンドドロップ処理。
+        /// </summary>
+        /// <param name="sender"></param>
+        /// <param name="e"></param>
+        private void DragDrop(object sender, System.Windows.Forms.DragEventArgs e)
         {
-            if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+            if (!e.Data.GetDataPresent(System.Windows.Forms.DataFormats.FileDrop)) return;
 
             // 渡されたファイルに対して処理を行う
-            foreach (var filePath in (string[])e.Data.GetData(DataFormats.FileDrop))
+            foreach (var filePath in (string[])e.Data.GetData(System.Windows.Forms.DataFormats.FileDrop))
             {
                 listBox1.Items.Add(filePath);
             }
@@ -2916,7 +3450,18 @@ namespace TestApp
 
         private void numericUpDown1_ValueChanged(object sender, EventArgs e)
         {
-            richTextBox1.Font = new Font(label1.Font.FontFamily, (int)numericUpDown1.Value, label1.Font.Style);
+            int flag = 0;
+            if (richTextBox1.Text == "")
+            {
+                richTextBox1.Text = " ";
+                flag = 1;
+            }
+            richTextBox1.Font = new System.Drawing.Font(richTextBox1.Font.Name, (int)numericUpDown1.Value, label1.Font.Style);
+            if (flag == 1) 
+            {
+                richTextBox1.Text = "";
+            }
+
         }
 
         private void checkBox1_CheckedChanged(object sender, EventArgs e)
@@ -2981,7 +3526,12 @@ namespace TestApp
             var parser = new FileIniDataParser();
             parser.WriteFile("idData.ini", data);
         }
-
+        /// <summary>
+        /// テーブル要素からデータを抽出するjavascriptコードを格納。
+        /// </summary>
+        /// <param name="row">行</param>
+        /// <param name="cells">列</param>
+        /// <returns></returns>
         public string script(int row, int cells)
         {
             var script = "function getTableData() {const table = document.getElementById('ctl00_phContents_ucAttendLctList_grvAttendList');\r\n\r\n" +
@@ -3170,7 +3720,14 @@ namespace TestApp
                         for (int k = 0; k < 2; k++)
                         {
                             Trace.TraceInformation(attendstate[i, j, k]);
-                            if (attendstate[i, j, k] == null || attendstate[i, j, k] == " ")
+                            if (attendstate[i, j, k] != "1" && attendstate[i, j, k] != "2" &&
+                                attendstate[i, j, k] != "3" && attendstate[i, j, k] != "4" &&
+                                attendstate[i, j, k] != "5" && attendstate[i, j, k] != "6" &&
+                                attendstate[i, j, k] != "7" && attendstate[i, j, k] != "8" &&
+                                attendstate[i, j, k] != "9" && attendstate[i, j, k] != "10" &&
+                                attendstate[i, j, k] != "11" && attendstate[i, j, k] != "12" &&
+                                attendstate[i, j, k] != "13" && attendstate[i, j, k] != "14" &&
+                                attendstate[i, j, k] != "15" && attendstate[i, j, k] != "16")
                             {
                                 attendstate[i, j, k] = "0";
                             }
@@ -3201,7 +3758,7 @@ namespace TestApp
             catch (Exception w)
             {
                 Trace.TraceError(controlname.Replace("linkLabel", "") + "をintに変換できません。\n" + w.ToString());
-                MessageBox.Show("エラーが発生し、処理できませんでした。", "エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                System.Windows.Forms.MessageBox.Show("エラーが発生し、処理できませんでした。", "エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
 
             }
 
@@ -3210,7 +3767,7 @@ namespace TestApp
         private void t開かれたときの操作(object sender, CancelEventArgs e)
         {
             // コンテキストメニューからソースコントロールを取得
-            Control sourceControl = contextMenuStrip1.SourceControl;
+            System.Windows.Forms.Control sourceControl = contextMenuStrip1.SourceControl;
             if (sourceControl != null)
             {
                 controlname = sourceControl.Name;
@@ -3236,8 +3793,14 @@ namespace TestApp
         public static bool isCharging;
         public static bool isAcOnline;
         public static int NotifyModeSelector = 0;
+        public static bool isMsgBoxOpen = false;
 
-        public static async Task GetBatteryData()
+        /// <summary>
+        /// バッテリー残量関連のメインコード。
+        /// </summary>
+        /// <param name="second"></param>
+        /// <returns></returns>
+        public static async Task GetBatteryData(int second)
         {
             var rep = await DeviceInformation.FindAllAsync(Battery.GetDeviceSelector());
 
@@ -3329,6 +3892,8 @@ namespace TestApp
             progressBar1.Value = (int)(BatteryPercentage * 100m);
             toolStripStatusLabel1.Text = "バッテリー残量: " + BatteryPercentage.ToString("##0.00") + "%";
 
+            NowBatteryStatus = BatteryPercentage;
+
             label24.Update();
             label25.Update();
             label26.Update();
@@ -3336,8 +3901,47 @@ namespace TestApp
             label28.Update();
             progressBar1.Update();
 
-            logger2.Debug("BatteryMonitor: PowerLineStatus: " + SystemInformation.PowerStatus.PowerLineStatus + ", BatteryChargeStatus: " + SystemInformation.PowerStatus.BatteryChargeStatus + ", Percentage:" + BatteryPercentage.ToString("##0.00") + "%, CurrentMaxCapacity: " + MaxBatteryC.ToString() + "mWh");
+            if (second == 0) //1分ごとにログを出力する
+            {
+                logger2.Debug("BatteryMonitor: PowerLineStatus: " + SystemInformation.PowerStatus.PowerLineStatus + ", BatteryChargeStatus: " + SystemInformation.PowerStatus.BatteryChargeStatus + ", Percentage:" + BatteryPercentage.ToString("##0.00") + "%, CurrentMaxCapacity: " + MaxBatteryC.ToString() + "mWh");
+            }
             //toolStripStatusLabel1.Update();
+            BatteryChargeStatus chargeStatus = SystemInformation.PowerStatus.BatteryChargeStatus;
+            if (SystemInformation.PowerStatus.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online
+                && (chargeStatus & BatteryChargeStatus.Charging) != BatteryChargeStatus.Charging
+                && (Math.Round(BatteryPercentage, 1, MidpointRounding.AwayFromZero) < ChargeErrorReportLimit)
+                && alartflag == 0
+                && chargeRate < -500)
+            {
+                alartflag = 1;
+                /*if (isMsgBoxOpen)
+                {
+                    try
+                    {
+                        //MsgBoxClose();
+                    }
+                    catch (Exception e)
+                    {
+                        logger.Warn("メッセージボックスを閉じる際にエラーが発生しました。元のウィンドウは閉じられず、新たにウィンドウを立ち上げます。");
+                    }
+
+                    isMsgBoxOpen = false;
+                }
+                isMsgBoxOpen = true;
+                if (System.Windows.Forms.MessageBox.Show("充電器が接続されていますが、充電されていません。\n電源プラグの抜き差しを検討してください。", "警告", MessageBoxButtons.OK, MessageBoxIcon.Warning) == DialogResult.OK) 
+                {
+                    isMsgBoxOpen = false;
+                }
+                */
+                new ToastContentBuilder()
+                    .AddText("充電異常")
+                    .AddText("充電器が接続されていますが、充電されていません。")
+                    .Show();
+            }
+            else if (chargeRate >= 0)
+            {
+                alartflag = 0;
+            }
 
 
             int NotifyModeSelector = 0;
@@ -3373,6 +3977,7 @@ namespace TestApp
                     break;
 
             }
+
             try
             {
                 var check = (chargeRate / previousChargeRate);
@@ -3385,8 +3990,9 @@ namespace TestApp
                     previousChargeRate = chargeRate;
                     if (chargeRate > 0)
                     {
-                        MessageBox.Show("充電が開始されました。", "Notify", MessageBoxButtons.OK, MessageBoxIcon.Information);
                         previousChargeRate = 1;
+                        //System.Windows.Forms.MessageBox.Show("充電が開始されました。", "Notify", MessageBoxButtons.OK, MessageBoxIcon.Information);
+
                     }
                     else if (previousChargeRate == 0)
                     {
@@ -3394,8 +4000,9 @@ namespace TestApp
                     }
                     else
                     {
-                        MessageBox.Show("充電器が抜かれたか、バッテリー保護が作動したか、あるいは何らかの理由でバッテリー充電が中止されました。", "Notify", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         previousChargeRate = -1;
+                        //System.Windows.Forms.MessageBox.Show("充電器が抜かれたか、バッテリー保護が作動したか、あるいは何らかの理由でバッテリー充電が中止されました。", "Notify", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+
                     }
 
                 }
@@ -3518,7 +4125,7 @@ namespace TestApp
 
         private void button26_Click(object sender, EventArgs e)
         {
-            if (MessageBox.Show("リストの全データを削除します。この操作はもとに戻せません。\n \n続行しますか？", "確認", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) == DialogResult.OK)
+            if (System.Windows.Forms.MessageBox.Show("リストの全データを削除します。この操作はもとに戻せません。\n \n続行しますか？", "確認", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) == DialogResult.OK)
             {
                 listBox2.Items.Clear();
                 UserLink.Clear();
@@ -3832,23 +4439,52 @@ namespace TestApp
 
         }
 
-        public struct HomeworkData(string title, string URL, string Description, DateTime Deadline, string subject)
+        public struct HomeworkData(string title, string URL, string Description, DateTime Deadline, string subject, string picture)
         {
             public string title = title; //課題名。(必須項目)
             public string URL = URL;     //LMSリンクでもここに貼っとけ。参考リンクでも良い。(任意。入力されない場合はstr = "") (教科名によっては自動入力できる)
             public string Description = Description; //課題の説明をここに入れておく。(任意。入力されない場合はstr = "")
             public DateTime Deadline = Deadline;　　　//期日を入れておく。(必須項目)
             public string subject = subject; //教科名か、あるいはなんかの団体のタスクであるならそういうラベルでも良い。(任意。入力されない場合はstr = "")
+            public string picture = picture; //画像のパスをここに入れておく。(任意。入力されない場合はstr = "")
         }
 
         public static List<HomeworkData> HomeworkList = new List<HomeworkData>();
 
         private void button47_Click(object sender, EventArgs e)
         {
+            string destFilePath = "";
+            if (textBox11.Text != "")
+            {
+                string sourceFilePath = textBox11.Text;
+
+                // 自身の.exeと同じフォルダのパスを取得
+                string exeDir = AppContext.BaseDirectory;
+
+                // コピー先のファイルパス（元のファイル名で同じフォルダにコピーする場合）
+                destFilePath = Path.Combine(exeDir, Path.GetFileName(sourceFilePath));
+
+                if (sourceFilePath != destFilePath)
+                {
+                    // ファイルをコピーする（既に同名のファイルがある場合は上書き）
+                    System.IO.File.Copy(sourceFilePath, destFilePath, true);
+                }
+                else
+                {
+                    string[] tag = Path.GetFileName(sourceFilePath).Split(".");
+                    string destFilePath2 = Path.Combine(exeDir, "temp." + tag[tag.Length - 1]);
+                    System.IO.File.Copy(sourceFilePath, destFilePath2, true);
+                    string name = Path.GetFileName(sourceFilePath);
+                    System.IO.File.Delete(destFilePath);
+                    System.IO.File.Move(destFilePath2, destFilePath);
+                }
+            }
+
+
             //課題を追加する処理
             if (textBox8.Text != "")
             {
-                HomeworkList.Add(new HomeworkData(textBox8.Text, textBox7.Text, textBox9.Text, dateTimePicker1.Value, textBox10.Text));
+                HomeworkList.Add(new HomeworkData(textBox8.Text, textBox7.Text, textBox9.Text, dateTimePicker1.Value, textBox10.Text, destFilePath));
                 listBox3.Items.Add(textBox8.Text + " | " + dateTimePicker1.Value.ToString("yyyy-MM-dd HH:mm"));
             }
             SetLMSData(false, true);
@@ -3863,11 +4499,30 @@ namespace TestApp
             textBox9.Text = HomeworkList[listBox3.SelectedIndex].Description;
             dateTimePicker1.Value = HomeworkList[listBox3.SelectedIndex].Deadline;
             textBox10.Text = HomeworkList[listBox3.SelectedIndex].subject;
+            textBox11.Text = HomeworkList[listBox3.SelectedIndex].picture;
         }
 
         private void button45_Click(object sender, EventArgs e)
         {
-            HomeworkList[listBox3.SelectedIndex] = new HomeworkData(textBox8.Text, textBox7.Text, textBox9.Text, dateTimePicker1.Value, textBox10.Text);
+            string destFilePath = "";
+            if (textBox11.Text != "")
+            {
+                string sourceFilePath = textBox11.Text;
+
+                // 自身の.exeと同じフォルダのパスを取得
+                string exeDir = AppContext.BaseDirectory;
+
+                // コピー先のファイルパス（元のファイル名で同じフォルダにコピーする場合）
+                destFilePath = Path.Combine(exeDir, Path.GetFileName(sourceFilePath));
+
+                if (sourceFilePath != destFilePath)
+                {
+                    // ファイルをコピーする（既に同名のファイルがある場合は上書き）
+                    System.IO.File.Copy(sourceFilePath, destFilePath, true);
+                }
+            }
+
+            HomeworkList[listBox3.SelectedIndex] = new HomeworkData(textBox8.Text, textBox7.Text, textBox9.Text, dateTimePicker1.Value, textBox10.Text, destFilePath);
             listBox3.Items[listBox3.SelectedIndex] = textBox8.Text + " | " + dateTimePicker1.Value.ToString("yyyy-MM-dd HH:mm");
             SetLMSData(false, true);
             button37_Click(sender, e);
@@ -3883,7 +4538,7 @@ namespace TestApp
                 {
                     string str = textBox10.Text;
 
-                    if (str == DataList[i, j].Title)
+                    if (str == DataList[i, j].Title.Replace("\n", ""))
                     {
                         textBox7.Text = DataList[i, j].URL;
                         textBox10.Text = str;
@@ -3897,20 +4552,22 @@ namespace TestApp
                             // マッチした英数字を全角に変換
                             return Strings.StrConv(match.Value, VbStrConv.Wide, 0x411);
                         });
+                        str2 = str2.Replace("/", "／");
                         if (str2 == DataList[i, j].Title)
                         {
                             textBox7.Text = DataList[i, j].URL;
                             textBox10.Text = str2;
                             padding = "found";
                         }
+                        //全角数字をローマ数字に変換する。入力簡略化用。
                         else
                         {
-                            string str3 = str.Replace("1", "Ⅰ");
-                            str3 = str3.Replace("2", "Ⅱ");
-                            str3 = str3.Replace("3", "Ⅲ");
-                            str3 = str3.Replace("4", "Ⅳ");
-                            str3 = str3.Replace("5", "Ⅴ");
-                            str3 = str3.Replace("6", "Ⅵ");
+                            string str3 = str2.Replace("１", "Ⅰ");
+                            str3 = str2.Replace("２", "Ⅱ");
+                            str3 = str2.Replace("３", "Ⅲ");
+                            str3 = str2.Replace("４", "Ⅳ");
+                            str3 = str2.Replace("５", "Ⅴ");
+                            str3 = str2.Replace("６", "Ⅵ");
                             if (str3 == DataList[i, j].Title)
                             {
                                 textBox7.Text = DataList[i, j].URL;
@@ -3926,7 +4583,7 @@ namespace TestApp
             }
             if (padding != "found")
             {
-                MessageBox.Show("教科名で一致するものが見つかりませんでした。", "エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                System.Windows.Forms.MessageBox.Show("教科名で一致するものが見つかりませんでした。\nDebug:\n", "エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 logger.Warn("HomeworkManager: 教科名で一致するものが見つかりませんでした。");
             }
 
@@ -3943,6 +4600,7 @@ namespace TestApp
             textBox8.Text = "";
             textBox9.Text = "";
             textBox10.Text = "";
+            textBox11.Text = "";
         }
 
         private void button43_Click(object sender, EventArgs e)
@@ -3984,7 +4642,7 @@ namespace TestApp
         private void button41_Click(object sender, EventArgs e)
         {
             //課題を完了する処理。完了フラグを立てたものは一覧から削除され、CompTask.txtに追記される。
-            if (MessageBox.Show("この課題を完了します。\n完了するとデータが一覧から削除されます。\n続行しますか？", "確認", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+            if (System.Windows.Forms.MessageBox.Show("この課題を完了します。\n完了するとデータが一覧から削除されます。\n続行しますか？", "確認", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
             {
                 //CompTask.txtの存在確認
                 if (!System.IO.File.Exists("CompTask.txt"))
@@ -4052,8 +4710,158 @@ namespace TestApp
         {
             if (listBox3.SelectedIndex >= 0)
             {
-                MessageBox.Show(HomeworkList[listBox3.SelectedIndex].Description, HomeworkList[listBox3.SelectedIndex].title + "の詳細", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                System.Windows.Forms.MessageBox.Show(HomeworkList[listBox3.SelectedIndex].Description, HomeworkList[listBox3.SelectedIndex].title + "の詳細", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
+        }
+
+        private void button51_Click(object sender, EventArgs e)
+        {
+            OpenFileDialog ofd = new OpenFileDialog();
+            ofd.FileName = "";
+            string userPath = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            ofd.InitialDirectory = System.IO.Path.Combine(userPath + "\\", @"Pictures");
+            ofd.Filter = "すべて|*.*";
+            ofd.Title = "ファイルを選択";
+            if (ofd.ShowDialog() == DialogResult.OK)
+            {
+                string str = ofd.FileName;
+                textBox11.Text = str;
+            }
+        }
+
+        private void button52_Click(object sender, EventArgs e)
+        {
+            if (HomeworkList[listBox3.SelectedIndex].picture != "")
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = HomeworkList[listBox3.SelectedIndex].picture,
+                    UseShellExecute = true // 必須：関連付けられたアプリで開くために必要
+                });
+            }
+        }
+
+        private void button53_Click(object sender, EventArgs e)
+        {
+
+
+        }
+
+        public static int ChargeErrorReportLimit;
+        private void numericUpDown3_ValueChanged(object sender, EventArgs e)
+        {
+            ChargeErrorReportLimit = (int)numericUpDown3.Value;
+            SaveLink();
+        }
+
+        private void 選択代行機能未実装ToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            try
+            {
+                var name = int.Parse(controlname.Replace("linkLabel", "")) - 1;
+                int day = (int)Math.Floor(name / 6.0);
+                int period = name - day * 6;
+                System.Windows.Forms.Clipboard.SetText(DataList[day, period].URL);
+            }
+            catch (Exception w)
+            {
+                Trace.TraceError(controlname.Replace("linkLabel", "") + "をintに変換できません。\n" + w.ToString());
+                System.Windows.Forms.MessageBox.Show("エラーが発生し、処理できませんでした。", "エラー", MessageBoxButtons.OK, MessageBoxIcon.Error);
+
+            }
+        }
+
+
+
+        private void label95_Click(object sender, EventArgs e)
+        {
+
+        }
+
+        private void notifyIcon1_MouseDoubleClick(object sender, MouseEventArgs e)
+        {
+            // 左クリックでのダブルクリック時のみ連動させる場合
+            if (e.Button == MouseButtons.Left)
+            {
+                // フォームを表示する
+                this.Show();
+                // 最小化されていたら通常サイズに戻す
+                this.WindowState = FormWindowState.Normal;
+                // フォームを最前面にアクティブ化する
+                this.Activate();
+            }
+        }
+
+        private void Form1_FormClosing(object sender, FormClosingEventArgs e)
+        {
+            // ユーザーが×ボタンを押した場合、終了せずに隠す
+            if (e.CloseReason == CloseReason.UserClosing && ClosingMode == 1)
+            {
+                e.Cancel = true; // 終了をキャンセル
+                this.WindowState = FormWindowState.Minimized; // フォームを最小化する
+            }
+        }
+
+        private void メニューを開くToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            // フォームを表示する
+            this.Show();
+            // 最小化されていたら通常サイズに戻す
+            this.WindowState = FormWindowState.Normal;
+            // フォームを最前面にアクティブ化する
+            this.Activate();
+        }
+
+        private void 設定ToolStripMenuItem2_Click(object sender, EventArgs e)
+        {
+            button7_Click(sender, e);
+        }
+
+        private void 終了ToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            // タスクトレイのアイコンを非表示にする
+            notifyIcon1.Visible = false;
+
+            // アプリケーションを終了する
+            System.Windows.Forms.Application.Exit();
+        }
+
+        private void アプリを終了ToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            終了ToolStripMenuItem_Click(sender, e);
+        }
+
+        private void button58_Click(object sender, EventArgs e)
+        {
+            if (comboBox4.SelectedItem == null)
+                return;
+            if (comboBox4.SelectedItem.ToString() != null)
+            {
+                int flag = 0;
+                string fontName = comboBox4.SelectedItem.ToString();
+                //バグ回避用に空白を差し込む
+                if (richTextBox1.Text == "") 
+                {
+                    richTextBox1.Text = " ";
+                    flag = 1;
+                }
+                // 現在のサイズ・スタイルを維持してフォントだけ変更
+                richTextBox1.Font = new System.Drawing.Font(
+                    fontName,
+                    richTextBox1.Font.Size,
+                    richTextBox1.Font.Style
+                );
+                //バグ回避用にフォントサイズをいじって戻す
+                richTextBox1.Font = new System.Drawing.Font(richTextBox1.Font.Name, richTextBox1.Font.Size + 1, label1.Font.Style);
+                richTextBox1.Font = new System.Drawing.Font(richTextBox1.Font.Name, richTextBox1.Font.Size - 1, label1.Font.Style);
+
+                if (flag == 1) 
+                {
+                    richTextBox1.Text = "";
+                }
+
+            }
+
         }
     }
 }

@@ -20,6 +20,7 @@ namespace TestApp
 
         public Form2()
         {
+            this.MaximizeBox = false;
             InitializeComponent();
         }
         private async void Form2_Load(object sender, EventArgs e)
@@ -29,15 +30,16 @@ namespace TestApp
             comboBox2.SelectedIndex = Form1.IsAlreadyLocked[3];
             comboBox3.SelectedIndex = Form1.IsAlreadyLocked[2];
             comboBox4.SelectedIndex = Form1.IsAlreadyLocked[1];
+            comboBox6.SelectedIndex = Form1.ClosingMode;
             if (checkBox2.Checked)
             {
                 label8.Text = "DebugCode = " + Form1.DebugCode.ToString();
                 tabPage3.Update();
             }
-            var text = File.ReadAllText(@"readme.md");
-            var pipeline = new MarkdownPipelineBuilder().UseAdvancedExtensions().Build();
-            var result = Markdig.Markdown.ToHtml(text, pipeline);
-            richTextBox1.Text = result;
+            //var text = File.ReadAllText(@"readme.md");
+            //var pipeline = new MarkdownPipelineBuilder().UseAdvancedExtensions().Build();
+            //var result = Markdig.Markdown.ToHtml(text, pipeline);
+            //richTextBox1.Text = result;
             comboBox5.SelectedIndex = Form1.StartPage;
             tabPage4.Update();
             stop = false;
@@ -49,7 +51,7 @@ namespace TestApp
         //private IniParser.Model.IniData data = new IniParser.Model.IniData();
         private void StartAudio(int number, bool stop)
         {
-            if(!stop)
+            if (!stop)
             {
                 push[0] = new AudioFileReader("push0.mp3");
                 push[1] = new AudioFileReader("push1.mp3");
@@ -69,7 +71,7 @@ namespace TestApp
                         break;
 
                 }
-                
+
             }
         }
 
@@ -102,7 +104,7 @@ namespace TestApp
                 checkBox3.Checked = true;
             }
 
-            if (stop) 
+            if (stop)
             {
                 stop = false;
             }
@@ -309,7 +311,13 @@ namespace TestApp
             int SelectedIndex = comboBox5.SelectedIndex;
             Form1.StartPage = SelectedIndex;
             Form1.Setinidata();
-           
+
+        }
+
+        private void comboBox6_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            Form1.ClosingMode = comboBox6.SelectedIndex;
+            
         }
     }
 }

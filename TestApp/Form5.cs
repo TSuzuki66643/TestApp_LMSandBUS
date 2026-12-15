@@ -14,6 +14,7 @@ namespace TestApp
     {
         public Form5()
         {
+            this.MaximizeBox = false;
             InitializeComponent();
         }
     }

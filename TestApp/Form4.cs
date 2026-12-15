@@ -15,6 +15,7 @@ namespace TestApp
     {
         public Form4()
         {
+            this.MaximizeBox = false;
             InitializeComponent();
             Option();
         }
@@ -27,17 +28,34 @@ namespace TestApp
 
         private void button1_Click(object sender, EventArgs e)
         {
+            // アプリケーションの実行フォルダ
             string appPath = AppDomain.CurrentDomain.BaseDirectory;
-            string userFolder = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            ProcessStartInfo copy = new ProcessStartInfo()
-            {
-                FileName = "cmd.exe",
-                Arguments = "/c echo F | xcopy " + appPath + "\\Config.ini " + userFolder + "\\Documents\\LMS_Backup\\" + textBox1.Text + ".ini /Y", // /c は実行後にcmdを閉じる
-                UseShellExecute = false,
-                CreateNoWindow = true // コマンドプロンプト画面を表示しない
-            };
 
-            Process.Start(copy);
+            // Windowsに登録されているドキュメントフォルダを取得
+            // OneDriveにリダイレクトされている場合も対応
+            string documentsPath = Environment.GetFolderPath(
+                Environment.SpecialFolder.MyDocuments
+            );
+
+            // バックアップ先フォルダ
+            string backupPath = Path.Combine(
+                documentsPath,
+                "LMS_Backup"
+            );
+
+            // フォルダが存在しない場合は作成
+            Directory.CreateDirectory(backupPath);
+
+            // コピー元・コピー先
+            string sourceFile = Path.Combine(appPath, "Config.ini");
+            string destinationFile = Path.Combine(
+                backupPath,
+                textBox1.Text + ".ini"
+            );
+
+            // ファイルをコピー
+            File.Copy(sourceFile, destinationFile, true);
+
             this.Close();
         }
     }
